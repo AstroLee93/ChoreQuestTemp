@@ -1,0 +1,4064 @@
+import React, { useState, useMemo, useEffect } from 'react';
+import {
+  Shield,
+  CheckCircle,
+  AlertTriangle,
+  Clock,
+  Plus,
+  Edit2,
+  Trash2,
+  Gift,
+  Users,
+  Settings,
+  Download,
+  Upload,
+  RotateCcw,
+  Sparkles,
+  Calendar,
+  Filter,
+  Check,
+  X,
+  Star,
+  Flame,
+  Award,
+  ChevronDown,
+  FileSpreadsheet,
+  HelpCircle,
+  RefreshCw,
+  Search,
+  Lock,
+  UtensilsCrossed,
+  CheckSquare,
+  Cookie,
+  ThumbsUp,
+  ThumbsDown,
+  PauseCircle,
+  PlayCircle,
+  Coins,
+} from 'lucide-react';
+import {
+  FamilyDatabase,
+  KidProfile,
+  ChoreCategory,
+  ChoreItem,
+  ChoreLog,
+  RewardItem,
+  RewardRedemption,
+  AppSettings,
+  SnackStarTiers,
+  FrequencyType,
+  TimeOfDay,
+  DayOfWeek,
+  GroceryRequest,
+  GroceryItem,
+  GroceryImportance,
+} from '../types';
+import { getTodayDateString, formatDateDisplay, getKidLevelInfo, exportDatabaseJSON, importDatabaseJSON, getKioskTimeoutMs } from '../utils/storage';
+import { sound } from '../utils/sound';
+import { formatTime12Hour, checkCategoryTimeWindow } from '../utils/timeWindow';
+import { GROCERY_IMPORTANCE_METADATA } from '../utils/grocery';
+import { EmojiPicker } from './EmojiPicker';
+import { ActionMenu } from './ActionMenu';
+import { fireConfetti } from '../utils/confetti';
+import {
+  CURATED_SNACK_CATALOG,
+  SnackCatalogItem,
+  getSnackItemStarCost,
+  getStarCostForImportance,
+} from '../utils/snackCatalog';
+
+import { CalendarView } from './Calendar/CalendarView';
+import { FamilyGoalBanner } from './FamilyGoalBanner';
+import { FamilyGoalModal } from './FamilyGoalModal';
+import { WeeklyMenuModal } from './WeeklyMenuModal';
+import { KidCoinModal } from './KidCoinModal';
+
+interface ParentDashboardProps {
+  database: FamilyDatabase;
+  onUpdateDatabase: (updated: FamilyDatabase) => void;
+  onExitParentMode: () => void;
+  onOpenPiGuide: () => void;
+  onOpenCalendar?: () => void;
+  onOpenSnackRequest?: (kid?: KidProfile) => void;
+}
+
+export const ParentDashboard: React.FC<ParentDashboardProps> = ({
+  database,
+  onUpdateDatabase,
+  onExitParentMode,
+  onOpenPiGuide,
+  onOpenCalendar,
+  onOpenSnackRequest,
+}) => {
+  const [activeTab, setActiveTab] = useState<'activity' | 'calendar' | 'menu' | 'chores' | 'rewards' | 'kids' | 'settings'>('activity');
+  const [isGoalModalOpen, setIsGoalModalOpen] = useState<boolean>(false);
+  const [isKidCoinModalOpen, setIsKidCoinModalOpen] = useState<boolean>(false);
+  const todayStr = getTodayDateString();
+
+  // Inactivity Auto-Lock Timeout
+  useEffect(() => {
+    const timeoutMs = getKioskTimeoutMs(database.settings?.kioskTimeout);
+    if (!timeoutMs) return; // 'off' disables auto-lock completely
+
+    let timeoutId: NodeJS.Timeout;
+
+    const resetTimer = () => {
+      clearTimeout(timeoutId);
+      timeoutId = setTimeout(() => {
+        onExitParentMode();
+      }, timeoutMs);
+    };
+
+    const activityEvents = ['mousemove', 'mousedown', 'keydown', 'touchstart', 'scroll', 'click', 'input'];
+    activityEvents.forEach((event) => {
+      window.addEventListener(event, resetTimer, { passive: true });
+    });
+
+    resetTimer();
+
+    return () => {
+      clearTimeout(timeoutId);
+      activityEvents.forEach((event) => {
+        window.removeEventListener(event, resetTimer);
+      });
+    };
+  }, [onExitParentMode, database.settings?.kioskTimeout]);
+
+  // Filter states for Activity Log
+  const [activityDateFilter, setActivityDateFilter] = useState<string>(todayStr);
+  const [activityKidFilter, setActivityKidFilter] = useState<string>('all');
+  const [activityStatusFilter, setActivityStatusFilter] = useState<'all' | 'completed' | 'skipped' | 'pending'>('all');
+  const [activityVerificationFilter, setActivityVerificationFilter] = useState<'all' | 'unverified' | 'verified'>('all');
+  const [isSnackPricingExpanded, setIsSnackPricingExpanded] = useState<boolean>(false);
+
+  // Modals for Editing/Creating
+  const [editingChore, setEditingChore] = useState<Partial<ChoreItem> | null>(null);
+  const [editingCategory, setEditingCategory] = useState<Partial<ChoreCategory> | null>(null);
+  const [editingReward, setEditingReward] = useState<Partial<RewardItem> | null>(null);
+  const [editingKid, setEditingKid] = useState<Partial<KidProfile> | null>(null);
+  const [bonusStarModalKid, setBonusStarModalKid] = useState<KidProfile | null>(null);
+  const [bonusStarsAmount, setBonusStarsAmount] = useState<number>(5);
+  const [bonusStarReason, setBonusStarReason] = useState<string>('Great attitude and helpfulness!');
+
+  // Settings form state
+  const [settingsForm, setSettingsForm] = useState<AppSettings>(database.settings);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importSuccess, setImportSuccess] = useState<boolean>(false);
+  const [settingsSaved, setSettingsSaved] = useState<boolean>(false);
+
+  // Snack Requests State & Handlers
+  const [editingSnackReq, setEditingSnackReq] = useState<GroceryRequest | null>(null);
+  const [editingStarValue, setEditingStarValue] = useState<number>(0);
+  const [editingSnackImportance, setEditingSnackImportance] = useState<GroceryImportance>('treat');
+  const [denyingSnackReqId, setDenyingSnackReqId] = useState<string | null>(null);
+  const [snackDenyReason, setSnackDenyReason] = useState<string>('');
+
+  // Child PIN Reset input field state
+  const [pinInputs, setPinInputs] = useState<Record<string, string>>({});
+  const [pinFeedback, setPinFeedback] = useState<{ kidId: string; text: string; isError?: boolean } | null>(null);
+
+  // Snack/Treat Star Pricing configuration state
+  const [snackTiersForm, setSnackTiersForm] = useState<SnackStarTiers>(() => ({
+    staple: database.settings.snackStarTiers?.staple ?? 5,
+    common: database.settings.snackStarTiers?.common ?? 12,
+    treat: database.settings.snackStarTiers?.treat ?? 20,
+    luxury: database.settings.snackStarTiers?.luxury ?? 35,
+  }));
+  const [customSnackOverrides, setCustomSnackOverrides] = useState<Record<string, number>>(
+    () => database.settings.customSnackStarOverrides || {}
+  );
+  const [isSnackCatalogExpanded, setIsSnackCatalogExpanded] = useState(false);
+  const [snackSearchTerm, setSnackSearchTerm] = useState('');
+  const [snackTiersSaved, setSnackTiersSaved] = useState(false);
+
+  useEffect(() => {
+    if (database.settings.snackStarTiers) {
+      setSnackTiersForm({
+        staple: database.settings.snackStarTiers.staple ?? 5,
+        common: database.settings.snackStarTiers.common ?? 12,
+        treat: database.settings.snackStarTiers.treat ?? 20,
+        luxury: database.settings.snackStarTiers.luxury ?? 35,
+      });
+    }
+  }, [database.settings.snackStarTiers]);
+
+  useEffect(() => {
+    if (database.settings.customSnackStarOverrides) {
+      setCustomSnackOverrides(database.settings.customSnackStarOverrides);
+    }
+  }, [database.settings.customSnackStarOverrides]);
+
+  const handleSaveSnackTiers = () => {
+    sound.playStarEarned();
+    onUpdateDatabase({
+      ...database,
+      settings: {
+        ...database.settings,
+        snackStarTiers: snackTiersForm,
+        customSnackStarOverrides: customSnackOverrides,
+      },
+    });
+    setSnackTiersSaved(true);
+    setTimeout(() => setSnackTiersSaved(false), 3500);
+  };
+
+  const handleUpdateItemStarCost = (itemId: string, newCost: number) => {
+    const updated = {
+      ...customSnackOverrides,
+      [itemId]: Math.max(0, newCost),
+    };
+    setCustomSnackOverrides(updated);
+    onUpdateDatabase({
+      ...database,
+      settings: {
+        ...database.settings,
+        snackStarTiers: snackTiersForm,
+        customSnackStarOverrides: updated,
+      },
+    });
+    setSnackTiersSaved(true);
+    setTimeout(() => setSnackTiersSaved(false), 3000);
+  };
+
+  const handleResetItemStarCost = (itemId: string) => {
+    const updated = { ...customSnackOverrides };
+    delete updated[itemId];
+    setCustomSnackOverrides(updated);
+    onUpdateDatabase({
+      ...database,
+      settings: {
+        ...database.settings,
+        snackStarTiers: snackTiersForm,
+        customSnackStarOverrides: updated,
+      },
+    });
+    setSnackTiersSaved(true);
+    setTimeout(() => setSnackTiersSaved(false), 3000);
+  };
+
+  const pendingSnackRequests = useMemo(() => {
+    return database.weeklyGroceryList?.requests?.filter((r) => r.status === 'pending') || [];
+  }, [database.weeklyGroceryList?.requests]);
+
+  const handleApproveSnackRequest = (req: GroceryRequest) => {
+    sound.playRewardRedeemed();
+    const groceryList = database.weeklyGroceryList || {
+      id: 'weekly-grocery',
+      weekStartDate: todayStr,
+      items: [],
+      pantryStaples: [],
+      spices: [],
+      requests: [],
+      lastUpdated: new Date().toISOString(),
+    };
+
+    const costToDeduct = !req.starsDeducted && (req.starCost || 0) > 0 ? (req.starCost || 0) : 0;
+    const updatedKids = costToDeduct > 0 && req.kidId
+      ? database.kids.map((k) => (k.id === req.kidId ? { ...k, stars: Math.max(0, k.stars - costToDeduct) } : k))
+      : database.kids;
+
+    const newItem: GroceryItem = {
+      id: `g-req-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      name: req.name,
+      category: req.category,
+      quantity: req.quantity,
+      importance: req.importance,
+      acquired: false,
+      addedBy: `${req.kidName} (Snack Request)`,
+      notes: req.notes,
+      createdAt: todayStr,
+    };
+
+    const updatedRequests = (groceryList.requests || []).map((r) => {
+      if (r.id === req.id) {
+        return {
+          ...r,
+          status: 'approved' as const,
+          starsDeducted: true,
+          needsAdminRating: false,
+          reviewedBy: 'Admin (Parent)',
+          reviewedAt: new Date().toISOString(),
+        };
+      }
+      return r;
+    });
+
+    onUpdateDatabase({
+      ...database,
+      kids: updatedKids,
+      weeklyGroceryList: {
+        ...groceryList,
+        items: [newItem, ...(groceryList.items || [])],
+        requests: updatedRequests,
+        lastUpdated: new Date().toISOString(),
+      },
+    });
+  };
+
+  const handleDenySnackRequest = (req: GroceryRequest) => {
+    sound.playTap();
+    const refundStars = req.starsDeducted && (req.starCost || 0) > 0 ? (req.starCost || 0) : 0;
+    const groceryList = database.weeklyGroceryList;
+    if (!groceryList) return;
+
+    const updatedKids = refundStars > 0 && req.kidId
+      ? database.kids.map((k) => (k.id === req.kidId ? { ...k, stars: k.stars + refundStars } : k))
+      : database.kids;
+
+    const updatedRequests = (groceryList.requests || []).map((r) => {
+      if (r.id === req.id) {
+        return {
+          ...r,
+          status: 'denied' as const,
+          reviewedBy: 'Admin (Parent)',
+          reviewedAt: new Date().toISOString(),
+          denialReason: snackDenyReason.trim() || 'Not this shopping trip',
+          starsDeducted: false,
+        };
+      }
+      return r;
+    });
+
+    onUpdateDatabase({
+      ...database,
+      kids: updatedKids,
+      weeklyGroceryList: {
+        ...groceryList,
+        requests: updatedRequests,
+        lastUpdated: new Date().toISOString(),
+      },
+    });
+
+    setDenyingSnackReqId(null);
+    setSnackDenyReason('');
+  };
+
+  const handleSaveEditedStarCost = (req: GroceryRequest, newCost: number, newImportance?: GroceryImportance) => {
+    if (newCost < 0) return;
+    const oldCost = req.starCost || 0;
+    const diff = newCost - oldCost;
+
+    let updatedKids = database.kids;
+    if (req.starsDeducted && req.kidId && diff !== 0) {
+      updatedKids = database.kids.map((k) => {
+        if (k.id === req.kidId) {
+          return {
+            ...k,
+            stars: Math.max(0, k.stars - diff),
+          };
+        }
+        return k;
+      });
+    }
+
+    const groceryList = database.weeklyGroceryList;
+    if (!groceryList) return;
+
+    const updatedRequests = (groceryList.requests || []).map((r) => {
+      if (r.id === req.id) {
+        return {
+          ...r,
+          starCost: newCost,
+          importance: newImportance || r.importance || 'treat',
+          adminEditedStars: true,
+          needsAdminRating: false,
+        };
+      }
+      return r;
+    });
+
+    onUpdateDatabase({
+      ...database,
+      kids: updatedKids,
+      weeklyGroceryList: {
+        ...groceryList,
+        requests: updatedRequests,
+        lastUpdated: new Date().toISOString(),
+      },
+    });
+
+    sound.playTap();
+    setEditingSnackReq(null);
+  };
+
+  // --- Handlers for Activity Log ---
+  const handleConfirmChore = (logId: string) => {
+    sound.playStarEarned();
+    fireConfetti({ origin: { y: 0.5 }, mode: 'snappy' });
+    const updatedLogs = database.logs.map((l) => {
+      if (l.id === logId) {
+        return { ...l, verifiedByParent: true };
+      }
+      return l;
+    });
+    onUpdateDatabase({ ...database, logs: updatedLogs });
+  };
+
+  const handleApproveAllPendingChores = () => {
+    sound.playStarEarned();
+    sound.playRewardRedeemed();
+    fireConfetti({ origin: { y: 0.5 }, mode: 'celebration' });
+    const updatedLogs = database.logs.map((l) => {
+      if (l.status === 'completed' && !l.verifiedByParent) {
+        return { ...l, verifiedByParent: true };
+      }
+      return l;
+    });
+    onUpdateDatabase({ ...database, logs: updatedLogs });
+  };
+
+  const handleToggleParentVerification = (logId: string) => {
+    sound.playTap();
+    const updatedLogs = database.logs.map((l) => {
+      if (l.id === logId) {
+        return { ...l, verifiedByParent: !l.verifiedByParent };
+      }
+      return l;
+    });
+    onUpdateDatabase({ ...database, logs: updatedLogs });
+  };
+
+  const handleReopenTask = (logId: string) => {
+    sound.playTap();
+    const targetLog = database.logs.find((l) => l.id === logId);
+    if (!targetLog) return;
+
+    // Refund awarded stars if removing completed status
+    let updatedKids = database.kids;
+    if (targetLog.status === 'completed' && targetLog.starsAwarded > 0) {
+      updatedKids = database.kids.map((k) => {
+        if (k.id === targetLog.kidId) {
+          return {
+            ...k,
+            stars: Math.max(0, k.stars - targetLog.starsAwarded),
+            lifetimeStars: Math.max(0, k.lifetimeStars - targetLog.starsAwarded),
+          };
+        }
+        return k;
+      });
+    }
+
+    const updatedLogs = database.logs.filter((l) => l.id !== logId);
+    onUpdateDatabase({ ...database, logs: updatedLogs, kids: updatedKids });
+  };
+
+  const handleAwardBonusStars = () => {
+    if (!bonusStarModalKid) return;
+    sound.playStarEarned();
+
+    const updatedKids = database.kids.map((k) => {
+      if (k.id === bonusStarModalKid.id) {
+        return {
+          ...k,
+          stars: k.stars + bonusStarsAmount,
+          lifetimeStars: k.lifetimeStars + bonusStarsAmount,
+        };
+      }
+      return k;
+    });
+
+    onUpdateDatabase({ ...database, kids: updatedKids });
+    setBonusStarModalKid(null);
+  };
+
+  // --- Handlers for Chores ---
+  const handleSaveChore = (chore: Partial<ChoreItem>) => {
+    sound.playTap();
+    if (!chore.title?.trim() || !chore.categoryId) return;
+
+    let updatedChores: ChoreItem[];
+    if (chore.id) {
+      // Edit existing
+      updatedChores = database.chores.map((c) => (c.id === chore.id ? (chore as ChoreItem) : c));
+    } else {
+      // New chore
+      const newChore: ChoreItem = {
+        id: `chore-${Date.now()}`,
+        categoryId: chore.categoryId,
+        title: chore.title.trim(),
+        description: chore.description?.trim() || '',
+        icon: chore.icon || '⭐',
+        stars: chore.stars || 3,
+        assignedKidIds: chore.assignedKidIds && chore.assignedKidIds.length > 0 ? chore.assignedKidIds : ['all'],
+        frequency: chore.frequency || 'daily',
+        specificDays: chore.specificDays || [1, 2, 3, 4, 5],
+        timeOfDay: chore.timeOfDay || 'anytime',
+        isActive: chore.isActive ?? true,
+        order: database.chores.length + 1,
+      };
+      updatedChores = [...database.chores, newChore];
+    }
+
+    onUpdateDatabase({ ...database, chores: updatedChores });
+    setEditingChore(null);
+  };
+
+  const handleDeleteChore = (choreId: string) => {
+    sound.playTap();
+    if (confirm('Are you sure you want to delete this chore?')) {
+      const updatedChores = database.chores.filter((c) => c.id !== choreId);
+      onUpdateDatabase({ ...database, chores: updatedChores });
+    }
+  };
+
+  const handleToggleChoreActive = (choreId: string) => {
+    sound.playTap();
+    const updatedChores = database.chores.map((c) => {
+      if (c.id === choreId) {
+        return { ...c, isActive: !c.isActive };
+      }
+      return c;
+    });
+    onUpdateDatabase({ ...database, chores: updatedChores });
+  };
+
+  // --- Handlers for Categories ---
+  const handleSaveCategory = (cat: Partial<ChoreCategory>) => {
+    sound.playTap();
+    if (!cat.name?.trim()) return;
+
+    let updatedCategories: ChoreCategory[];
+    if (cat.id) {
+      updatedCategories = database.categories.map((c) =>
+        c.id === cat.id
+          ? {
+              ...c,
+              ...(cat as ChoreCategory),
+              timeWindow: cat.timeWindow || c.timeWindow,
+            }
+          : c
+      );
+    } else {
+      const newCat: ChoreCategory = {
+        id: `cat-${Date.now()}`,
+        name: cat.name.trim(),
+        icon: cat.icon || 'Sun',
+        color: cat.color || '#f59e0b',
+        description: cat.description?.trim() || '',
+        order: database.categories.length + 1,
+        timeWindow: cat.timeWindow || {
+          enabled: false,
+          startTime: '06:00',
+          endTime: '11:00',
+        },
+      };
+      updatedCategories = [...database.categories, newCat];
+    }
+    onUpdateDatabase({ ...database, categories: updatedCategories });
+    setEditingCategory(null);
+  };
+
+  const handleUpdateCategoryTimeWindow = (
+    catId: string,
+    enabled: boolean,
+    startTime: string,
+    endTime: string
+  ) => {
+    sound.playTap();
+    const updatedCategories = database.categories.map((c) => {
+      if (c.id === catId) {
+        return {
+          ...c,
+          timeWindow: {
+            enabled,
+            startTime,
+            endTime,
+          },
+        };
+      }
+      return c;
+    });
+    onUpdateDatabase({ ...database, categories: updatedCategories });
+  };
+
+  const handleDeleteCategory = (catId: string) => {
+    sound.playTap();
+    if (confirm('Deleting this category will also affect chores in this category. Continue?')) {
+      const updatedCategories = database.categories.filter((c) => c.id !== catId);
+      const updatedChores = database.chores.filter((c) => c.categoryId !== catId);
+      onUpdateDatabase({ ...database, categories: updatedCategories, chores: updatedChores });
+    }
+  };
+
+  // --- Handlers for Rewards & Claims ---
+  const handleSaveReward = (reward: Partial<RewardItem>) => {
+    sound.playTap();
+    if (!reward.title?.trim() || !reward.starCost) return;
+
+    let updatedRewards: RewardItem[];
+    if (reward.id) {
+      updatedRewards = database.rewards.map((r) => (r.id === reward.id ? (reward as RewardItem) : r));
+    } else {
+      const newReward: RewardItem = {
+        id: `rew-${Date.now()}`,
+        title: reward.title.trim(),
+        description: reward.description?.trim() || '',
+        icon: reward.icon || '🎁',
+        starCost: Number(reward.starCost) || 20,
+        category: reward.category || 'treat',
+        maxPerWeek: reward.maxPerWeek || 1,
+        isActive: reward.isActive ?? true,
+      };
+      updatedRewards = [...database.rewards, newReward];
+    }
+    onUpdateDatabase({ ...database, rewards: updatedRewards });
+    setEditingReward(null);
+  };
+
+  const handleDeleteReward = (rewardId: string) => {
+    sound.playTap();
+    if (confirm('Delete this reward from the store?')) {
+      const updatedRewards = database.rewards.filter((r) => r.id !== rewardId);
+      onUpdateDatabase({ ...database, rewards: updatedRewards });
+    }
+  };
+
+  const handleUpdateRedemptionStatus = (redemptionId: string, newStatus: 'approved' | 'fulfilled' | 'rejected') => {
+    sound.playTap();
+    const targetRedemption = database.redemptions.find((r) => r.id === redemptionId);
+    if (!targetRedemption) return;
+
+    let updatedKids = database.kids;
+    // If rejecting a claim, refund stars to child
+    if (newStatus === 'rejected' && targetRedemption.status !== 'rejected') {
+      updatedKids = database.kids.map((k) => {
+        if (k.id === targetRedemption.kidId) {
+          return { ...k, stars: k.stars + targetRedemption.starCost };
+        }
+        return k;
+      });
+    }
+
+    const updatedRedemptions = database.redemptions.map((r) => {
+      if (r.id === redemptionId) {
+        return { ...r, status: newStatus };
+      }
+      return r;
+    });
+
+    onUpdateDatabase({ ...database, redemptions: updatedRedemptions, kids: updatedKids });
+  };
+
+  // --- Handlers for Kids ---
+  const handleResetKidPin = (kidId: string, newPin: string) => {
+    sound.playTap();
+    const sanitized = newPin.replace(/\D/g, '').slice(0, 4) || '1234';
+    const updatedKids = database.kids.map((k) =>
+      k.id === kidId ? { ...k, pin: sanitized } : k
+    );
+    onUpdateDatabase({ ...database, kids: updatedKids });
+  };
+
+  const handleSaveKid = (kid: Partial<KidProfile>) => {
+    sound.playTap();
+    if (!kid.name?.trim()) return;
+
+    const sanitizedPin = kid.pin ? kid.pin.replace(/\D/g, '').slice(0, 4) : '1234';
+
+    let updatedKids: KidProfile[];
+    if (kid.id) {
+      updatedKids = database.kids.map((k) =>
+        k.id === kid.id
+          ? ({
+              ...k,
+              ...kid,
+              pin: sanitizedPin || k.pin || '1234',
+            } as KidProfile)
+          : k
+      );
+    } else {
+      const newKid: KidProfile = {
+        id: `kid-${Date.now()}`,
+        name: kid.name.trim(),
+        avatar: kid.avatar || '⭐',
+        color: kid.color || '#3b82f6',
+        pin: sanitizedPin || '1234',
+        stars: Number(kid.stars) || 0,
+        lifetimeStars: Number(kid.stars) || 0,
+        streakDays: 0,
+        lastActiveDate: todayStr,
+      };
+      updatedKids = [...database.kids, newKid];
+    }
+    onUpdateDatabase({ ...database, kids: updatedKids });
+    setEditingKid(null);
+  };
+
+  const handleDeleteKid = (kidId: string) => {
+    sound.playTap();
+    if (confirm('Are you sure you want to remove this child profile?')) {
+      const updatedKids = database.kids.filter((k) => k.id !== kidId);
+      onUpdateDatabase({ ...database, kids: updatedKids });
+    }
+  };
+
+  const handleAdjustKidStars = (kidId: string, amount: number) => {
+    sound.playTap();
+    const updatedKids = database.kids.map((k) => {
+      if (k.id === kidId) {
+        const newStars = Math.max(0, k.stars + amount);
+        const newLifetime = amount > 0 ? k.lifetimeStars + amount : k.lifetimeStars;
+        return { ...k, stars: newStars, lifetimeStars: newLifetime };
+      }
+      return k;
+    });
+    onUpdateDatabase({ ...database, kids: updatedKids });
+  };
+
+  // --- Handlers for Settings & Backup ---
+  const handleSaveSettings = (e: React.FormEvent) => {
+    e.preventDefault();
+    sound.playTap();
+    const updatedSettings = {
+      ...settingsForm,
+      isDefaultPin: settingsForm.parentPin === '1234' ? (database.settings.isDefaultPin ?? false) : false,
+    };
+    onUpdateDatabase({ ...database, settings: updatedSettings });
+    setSettingsSaved(true);
+    setTimeout(() => setSettingsSaved(false), 2500);
+  };
+
+  const handleExportJSON = () => {
+    sound.playTap();
+    const jsonStr = exportDatabaseJSON(database);
+    const blob = new Blob([jsonStr], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `chorequest-backup-${todayStr}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportJSON = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImportError(null);
+    setImportSuccess(false);
+
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      try {
+        const content = event.target?.result as string;
+        const importedDB = importDatabaseJSON(content);
+        onUpdateDatabase(importedDB);
+        setSettingsForm(importedDB.settings);
+        setImportSuccess(true);
+        sound.playUnlock();
+        setTimeout(() => setImportSuccess(false), 3000);
+      } catch (err) {
+        console.error('Import failed:', err);
+        setImportError('Invalid backup file. Please select a valid ChoreQuest JSON file.');
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  // Computed: Unverified Completed Chores (Chore Confirmation Queue)
+  const pendingVerificationChores = useMemo(() => {
+    return (database.logs || [])
+      .filter((l) => l.status === 'completed' && !l.verifiedByParent)
+      .sort((a, b) => (b.completedAt || '').localeCompare(a.completedAt || ''));
+  }, [database.logs]);
+
+  // Computed: Filtered Activity Logs
+  const filteredLogs = useMemo(() => {
+    return (database.logs || [])
+      .filter((l) => {
+        if (activityDateFilter && activityDateFilter !== 'all' && l.date !== activityDateFilter) return false;
+        if (activityKidFilter !== 'all' && l.kidId !== activityKidFilter) return false;
+        if (activityStatusFilter !== 'all' && l.status !== activityStatusFilter) return false;
+        if (activityVerificationFilter === 'unverified' && (l.status !== 'completed' || l.verifiedByParent)) return false;
+        if (activityVerificationFilter === 'verified' && (l.status !== 'completed' || !l.verifiedByParent)) return false;
+        return true;
+      })
+      .sort((a, b) => (b.completedAt || '').localeCompare(a.completedAt || ''));
+  }, [database.logs, activityDateFilter, activityKidFilter, activityStatusFilter, activityVerificationFilter]);
+
+  return (
+    <div className="w-full max-w-6xl mx-auto p-0 sm:px-4 sm:py-4 space-y-1 sm:space-y-4 pb-20 sm:pb-24">
+      {/* Parent Header Banner - Sleek, zero-padding edge-to-edge on mobile */}
+      <div className="bg-indigo-900 rounded-none sm:rounded-2xl p-2.5 sm:p-5 text-white shadow-none sm:shadow-lg border-x-0 border-t-0 sm:border-2 border-yellow-300 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 sm:gap-3.5 min-w-0">
+          <div className="w-9 h-9 sm:w-14 sm:h-14 rounded-xl bg-yellow-400 text-slate-900 flex items-center justify-center text-xl sm:text-3xl font-black shadow-sm transform -rotate-2 border-2 border-yellow-200 shrink-0">
+            🛡️
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[9px] sm:text-xs font-black uppercase tracking-wider bg-pink-500/90 text-white px-2 sm:px-2.5 py-0.2 sm:py-0.5 rounded-full border border-pink-300">
+                Parent Admin Hub
+              </span>
+            </div>
+            <h1 className="text-sm sm:text-2xl font-black tracking-tight mt-0.5 text-yellow-300 italic truncate">
+              Family Chore Management
+            </h1>
+            <p className="hidden sm:block text-xs sm:text-sm text-indigo-100 font-bold mt-0.5">
+              Review completed & skipped tasks, configure chore schedules, manage reward store & kids.
+            </p>
+          </div>
+        </div>
+
+        <button
+          id="btn-parent-exit-top"
+          onClick={() => {
+            sound.playTap();
+            onExitParentMode();
+          }}
+          className="px-2.5 py-1.5 sm:px-4 sm:py-2.5 rounded-xl bg-pink-500 hover:bg-pink-600 border border-pink-300 text-xs sm:text-sm font-black text-white transition-transform active:scale-95 cursor-pointer shrink-0 whitespace-nowrap shadow-xs"
+        >
+          ← Return to Kid View
+        </button>
+      </div>
+
+      {/* Shared Family Goal Banner */}
+      <FamilyGoalBanner
+        database={database}
+        isParentMode={true}
+        className="rounded-none sm:rounded-2xl border-x-0 sm:border-2 shadow-none sm:shadow-xs p-2 sm:p-3"
+        onEditGoal={() => {
+          sound.playTap();
+          setIsGoalModalOpen(true);
+        }}
+      />
+
+      {/* Navigation Tabs - Edge-to-edge compact mobile strip */}
+      <div className="flex gap-1 sm:gap-1.5 overflow-x-auto p-1 sm:p-1.5 rounded-none sm:rounded-xl bg-yellow-200/80 border-x-0 border-y sm:border-2 border-yellow-300 shadow-none sm:shadow-2xs scrollbar-none">
+        {[
+          {
+            id: 'activity',
+            label: 'Daily Review & Audit',
+            icon: CheckCircle,
+            badge: (pendingVerificationChores.length + pendingSnackRequests.length) || undefined,
+          },
+          { id: 'menu', label: 'Dinner Menu', icon: UtensilsCrossed },
+          { id: 'calendar', label: 'Yearly Calendar', icon: Calendar, badge: (database.events || []).length },
+          { id: 'chores', label: 'Chores & Categories', icon: FileSpreadsheet, badge: database.chores.length },
+          { id: 'rewards', label: 'Rewards & Claims', icon: Gift, badge: database.redemptions.filter((r) => r.status === 'pending').length || undefined },
+          { id: 'kids', label: 'Kids Profiles', icon: Users, badge: database.kids.length },
+          { id: 'settings', label: 'Settings & Pi Backup', icon: Settings },
+        ].map((tab) => {
+          const Icon = tab.icon;
+          const isActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              id={`tab-parent-${tab.id}`}
+              onClick={() => {
+                sound.playTap();
+                setActiveTab(tab.id as typeof activeTab);
+              }}
+              className={`flex items-center gap-1 sm:gap-1.5 px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-lg sm:rounded-xl text-xs sm:text-sm font-black whitespace-nowrap transition-all cursor-pointer ${
+                isActive
+                  ? 'bg-indigo-900 text-white shadow-xs'
+                  : 'text-slate-700 hover:text-slate-900 hover:bg-yellow-300/60'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.5]" />
+              <span>{tab.label}</span>
+              {tab.badge !== undefined && (
+                <span
+                  className={`text-[10px] sm:text-[11px] px-1.5 sm:px-2 py-0.2 sm:py-0.5 rounded-full font-black ${
+                    isActive ? 'bg-pink-500 text-white' : 'bg-white text-slate-800 border border-yellow-300'
+                  }`}
+                >
+                  {tab.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* TAB 1: DAILY REVIEW & AUDIT LOG */}
+      {activeTab === 'activity' && (
+        <div className="space-y-1 sm:space-y-4 animate-fade-in">
+          {/* 1. Dedicated Pending Chore Confirmations Queue */}
+          <div className="bg-gradient-to-r from-emerald-950 via-slate-900 to-indigo-950 rounded-none sm:rounded-2xl p-3 sm:p-4 text-white border-x-0 border-y sm:border-2 border-emerald-500 shadow-none sm:shadow-md space-y-3">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-2xl shrink-0">
+                  🛡️
+                </div>
+                <div>
+                  <h3 className="font-black text-sm sm:text-base text-emerald-300 flex items-center gap-2 flex-wrap">
+                    <span>Kids Chore Confirmation & Verification Queue</span>
+                    {pendingVerificationChores.length > 0 ? (
+                      <span className="px-2.5 py-0.5 rounded-full bg-emerald-500 text-white text-[11px] font-black animate-pulse shadow-xs">
+                        {pendingVerificationChores.length} Awaiting Confirmation
+                      </span>
+                    ) : (
+                      <span className="px-2.5 py-0.5 rounded-full bg-slate-800 text-emerald-400 text-[10px] font-bold border border-emerald-500/40">
+                        All Caught Up ✓
+                      </span>
+                    )}
+                  </h3>
+                  <p className="text-[11px] sm:text-xs text-slate-300 font-medium">
+                    When kids check off chores from the Kiosk or Kid Dashboard, verify their work here to confirm completion and keep records accurate.
+                  </p>
+                </div>
+              </div>
+
+              {pendingVerificationChores.length > 1 && (
+                <button
+                  onClick={handleApproveAllPendingChores}
+                  className="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs transition-all shadow-md active:scale-95 flex items-center gap-1.5 cursor-pointer shrink-0"
+                  title="Confirm all pending completed chores in one tap"
+                >
+                  <Check className="w-4 h-4 stroke-[3]" />
+                  <span>Confirm All ({pendingVerificationChores.length})</span>
+                </button>
+              )}
+            </div>
+
+            {pendingVerificationChores.length === 0 ? (
+              <div className="bg-emerald-950/40 rounded-xl p-3 sm:p-4 text-center border border-emerald-800/60 text-emerald-200 text-xs sm:text-sm font-bold flex flex-col items-center justify-center gap-1">
+                <span className="text-xl">✨</span>
+                <span>All completed chores have been confirmed by Mom and Lex!</span>
+                <span className="text-[11px] text-slate-400 font-normal">
+                  When kids tap check off from the Kiosk, completed missions will appear here immediately for review.
+                </span>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-3">
+                {pendingVerificationChores.map((log) => {
+                  const chore = database.chores.find((c) => c.id === log.choreId);
+                  const kid = database.kids.find((k) => k.id === log.kidId);
+                  const category = database.categories.find((c) => c.id === chore?.categoryId);
+
+                  return (
+                    <div
+                      key={log.id}
+                      className="bg-white text-slate-900 rounded-xl p-3 sm:p-3.5 border-2 border-emerald-400 shadow-sm flex flex-col justify-between space-y-2.5 hover:shadow-md transition-all"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div
+                            className="w-10 h-10 rounded-xl flex items-center justify-center text-xl shrink-0 border-2"
+                            style={{
+                              backgroundColor: `${kid?.color || '#10b981'}25`,
+                              borderColor: kid?.color || '#10b981',
+                            }}
+                          >
+                            {kid?.avatar || '⭐'}
+                          </div>
+                          <div className="min-w-0">
+                            <h4 className="font-black text-xs sm:text-sm text-slate-900 truncate">
+                              {chore?.title || 'Completed Chore'}
+                            </h4>
+                            <div className="text-[11px] font-bold text-slate-500 flex items-center gap-1.5 flex-wrap">
+                              <span>By <strong>{kid?.name || 'Child'}</strong></span>
+                              {category && (
+                                <span className="text-[10px] bg-slate-100 px-1.5 py-0.2 rounded font-semibold text-slate-600">
+                                  {category.name}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-xs font-black bg-amber-100 text-amber-900 border border-amber-300 shrink-0">
+                          <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
+                          +{log.starsAwarded} ⭐
+                        </span>
+                      </div>
+
+                      {/* Details & Timestamp */}
+                      <div className="bg-slate-50 p-2 rounded-lg border border-slate-200 text-[11px] flex items-center justify-between text-slate-600">
+                        <span className="font-medium">Completed on: <strong>{log.date}</strong></span>
+                        {log.completedAt && (
+                          <span className="text-[10px] text-slate-400">
+                            {new Date(log.completedAt).toLocaleTimeString(undefined, {
+                              hour: 'numeric',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Action Buttons */}
+                      <div className="flex items-center gap-1.5 pt-1">
+                        <button
+                          onClick={() => handleConfirmChore(log.id)}
+                          className="flex-1 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-black text-xs shadow-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                          title="Verify and confirm this completed chore"
+                        >
+                          <Check className="w-4 h-4 stroke-[3]" />
+                          <span>Confirm Chore ✓</span>
+                        </button>
+
+                        {kid && (
+                          <button
+                            onClick={() => {
+                              setBonusStarModalKid(kid);
+                              setBonusStarsAmount(5);
+                              setBonusStarReason(`Awesome job completing ${chore?.title || 'chore'}!`);
+                            }}
+                            className="p-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 font-bold text-xs transition-all cursor-pointer shrink-0 active:scale-95"
+                            title="Award bonus points for great work"
+                          >
+                            <Sparkles className="w-4 h-4 text-amber-600" />
+                          </button>
+                        )}
+
+                        <button
+                          onClick={() => handleReopenTask(log.id)}
+                          className="p-2 rounded-xl bg-slate-100 hover:bg-rose-100 text-slate-600 hover:text-rose-700 border border-slate-200 hover:border-rose-300 font-bold text-xs transition-all cursor-pointer shrink-0 active:scale-95"
+                          title="Chore wasn't done properly: reset task and refund points"
+                        >
+                          <RotateCcw className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Kids Grocery & Snack Requests Card */}
+          <div className="bg-gradient-to-r from-purple-900 to-indigo-950 rounded-none sm:rounded-2xl p-3 sm:p-4 text-white border-x-0 border-y sm:border-2 border-purple-500 shadow-none sm:shadow-xs space-y-3">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-purple-500/30 flex items-center justify-center text-xl shrink-0">
+                  🍪
+                </div>
+                <div>
+                  <h3 className="font-black text-sm sm:text-base text-yellow-300 flex items-center gap-1.5 flex-wrap">
+                    <span>Kids Grocery & Snack Requests</span>
+                    {pendingSnackRequests.length > 0 && (
+                      <span className="px-2 py-0.5 rounded-full bg-pink-500 text-white text-[10px] font-black animate-pulse">
+                        {pendingSnackRequests.length} Pending
+                      </span>
+                    )}
+                  </h3>
+                  <p className="text-[11px] sm:text-xs text-purple-200 font-medium">
+                    Kids spend their stars on snacks & treats. Admins can approve, deny (with star refunds), or edit star prices!
+                  </p>
+                </div>
+              </div>
+
+              {onOpenSnackRequest && (
+                <button
+                  onClick={() => onOpenSnackRequest()}
+                  className="px-3 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-black transition-all cursor-pointer flex items-center gap-1 shadow-xs active:scale-95 shrink-0"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Open Full Snack Hub & Rates</span>
+                </button>
+              )}
+            </div>
+
+            {/* Quick 1-Click Kid Access Control for Snack Requests */}
+            <div
+              className={`p-2.5 sm:p-3 rounded-xl border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 transition-all ${
+                database.settings.pauseSnackRequests
+                  ? 'bg-amber-500/20 border-amber-400/80 text-amber-100'
+                  : 'bg-emerald-500/15 border-emerald-400/60 text-emerald-100'
+              }`}
+            >
+              <div className="flex items-center gap-2.5">
+                <span className="text-lg shrink-0">
+                  {database.settings.pauseSnackRequests ? '⏸️' : '🍪'}
+                </span>
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs font-black text-white">
+                      Snack Requests Kid Access:
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${
+                        database.settings.pauseSnackRequests
+                          ? 'bg-amber-300 text-amber-950 border border-amber-400'
+                          : 'bg-emerald-300 text-emerald-950 border border-emerald-400'
+                      }`}
+                    >
+                      {database.settings.pauseSnackRequests ? 'Paused for Kids' : 'Active (Open for Kids)'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] font-medium text-slate-200 mt-0.5">
+                    {database.settings.pauseSnackRequests
+                      ? database.settings.pauseSnackRequestsReason
+                        ? `Reason shown to kids: "${database.settings.pauseSnackRequestsReason}"`
+                        : 'Kids cannot submit new snack requests using stars. Existing requests are safe.'
+                      : 'Kids can browse the catalog and submit custom snack requests with stars.'}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                id="btn-quick-toggle-snack-pause"
+                onClick={() => {
+                  sound.playTap();
+                  const newPaused = !database.settings.pauseSnackRequests;
+                  const updatedSettings = {
+                    ...database.settings,
+                    pauseSnackRequests: newPaused,
+                  };
+                  setSettingsForm((prev) => ({ ...prev, pauseSnackRequests: newPaused }));
+                  onUpdateDatabase({
+                    ...database,
+                    settings: updatedSettings,
+                  });
+                }}
+                className={`min-h-[34px] px-3 py-1.5 rounded-lg font-black text-xs transition-all active:scale-95 cursor-pointer shadow-xs whitespace-nowrap ${
+                  database.settings.pauseSnackRequests
+                    ? 'bg-emerald-400 hover:bg-emerald-300 text-slate-950'
+                    : 'bg-amber-400 hover:bg-amber-300 text-slate-950'
+                }`}
+              >
+                {database.settings.pauseSnackRequests
+                  ? '▶️ Resume / Unpause Requests'
+                  : '⏸️ Pause Requests for Kids'}
+              </button>
+            </div>
+
+            {pendingSnackRequests.length === 0 ? (
+              <div className="bg-purple-950/40 rounded-xl p-3 text-center border border-purple-800/60 text-purple-300 text-xs font-bold">
+                ✨ No pending kid snack requests right now. All caught up!
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 sm:gap-3">
+                {pendingSnackRequests.map((req) => {
+                  const imp = GROCERY_IMPORTANCE_METADATA[req.importance || 'treat'];
+                  const kid = database.kids.find((k) => k.id === req.kidId);
+
+                  return (
+                    <div
+                      key={req.id}
+                      className="bg-white text-slate-900 rounded-xl p-3 border-2 border-purple-300 shadow-xs flex flex-col justify-between space-y-2.5"
+                    >
+                      <div className="flex items-start justify-between gap-1.5">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div
+                            className="w-9 h-9 rounded-xl flex items-center justify-center text-lg shrink-0 border"
+                            style={{ backgroundColor: `${kid?.color || '#a855f7'}25` }}
+                          >
+                            {req.kidAvatar || kid?.avatar || '🦄'}
+                          </div>
+                          <div className="min-w-0">
+                            <h4 className="font-black text-xs sm:text-sm text-slate-900 truncate">
+                              {req.name}
+                            </h4>
+                            <div className="text-[11px] font-bold text-slate-500">
+                              By <strong>{req.kidName}</strong> {req.quantity ? `• ${req.quantity}` : ''}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-col items-end gap-1 shrink-0">
+                          {req.needsAdminRating && (
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-purple-150 text-purple-900 border border-purple-300">
+                              🛡️ Needs Admin Rating
+                            </span>
+                          )}
+                          <span className={`px-2 py-0.5 rounded-md text-[10px] font-black border ${imp.badgeBg} ${imp.badgeText} ${imp.badgeBorder} shrink-0`}>
+                            {imp.icon} {imp.label}
+                          </span>
+                        </div>
+                      </div>
+
+                      {req.notes && (
+                        <div className="text-[11px] bg-slate-50 p-1.5 rounded-lg text-slate-600 italic font-medium">
+                          "{req.notes}"
+                        </div>
+                      )}
+
+                      {/* Star Cost & Edit Button */}
+                      <div className="flex items-center justify-between bg-purple-50 p-2 rounded-xl border border-purple-200">
+                        <div className="flex items-center gap-1 text-xs font-black text-purple-950">
+                          <Star className="w-4 h-4 fill-amber-400 text-amber-500" />
+                          <span>
+                            {req.starsDeducted
+                              ? `${req.starCost || 0} Stars Paid`
+                              : `${req.starCost || 0} Stars (To Deduct upon approval)`}
+                          </span>
+                          {req.adminEditedStars && (
+                            <span className="text-[9px] px-1.5 py-0.2 rounded-md bg-purple-200 text-purple-800 font-bold">
+                              Admin edited
+                            </span>
+                          )}
+                        </div>
+
+                        <button
+                          onClick={() => {
+                            setEditingSnackReq(req);
+                            setEditingStarValue(req.starCost || 0);
+                            setEditingSnackImportance(req.importance || 'treat');
+                          }}
+                          className="min-h-[44px] px-3 py-1.5 rounded-xl bg-white hover:bg-purple-100 text-purple-800 font-black text-xs border border-purple-300 flex items-center gap-1.5 cursor-pointer transition-colors shadow-2xs active:scale-95"
+                          title="Admin: Set expense rating tier and stars"
+                        >
+                          <Edit2 className="w-3.5 h-3.5" />
+                          <span>{req.needsAdminRating ? 'Set Tier & Stars' : 'Edit Stars'}</span>
+                        </button>
+                      </div>
+
+                      {/* Action buttons: Approve / Deny */}
+                      <div className="flex items-center gap-1.5 pt-1 border-t border-slate-100">
+                        <button
+                          onClick={() => handleApproveSnackRequest(req)}
+                          className="flex-1 min-h-[44px] py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs flex items-center justify-center gap-1.5 shadow-xs active:scale-95 cursor-pointer"
+                        >
+                          <ThumbsUp className="w-4 h-4" />
+                          <span>Approve & Add</span>
+                        </button>
+
+                        <button
+                          onClick={() => {
+                            if (denyingSnackReqId === req.id) {
+                              handleDenySnackRequest(req);
+                            } else {
+                              setDenyingSnackReqId(req.id);
+                            }
+                          }}
+                          className="min-h-[44px] py-2 px-3 rounded-xl bg-rose-100 hover:bg-rose-200 text-rose-800 font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors active:scale-95"
+                        >
+                          <ThumbsDown className="w-4 h-4" />
+                          <span>{denyingSnackReqId === req.id ? 'Confirm Deny' : 'Deny (Refund)'}</span>
+                        </button>
+                      </div>
+
+                      {denyingSnackReqId === req.id && (
+                        <div className="pt-1 flex gap-1 animate-in fade-in">
+                          <input
+                            type="text"
+                            value={snackDenyReason}
+                            onChange={(e) => setSnackDenyReason(e.target.value)}
+                            placeholder="Reason for kid (stars refunded automatically)..."
+                            className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white font-medium min-h-[44px]"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* General Snack & Treat Star Pricing Editor */}
+            <div className="bg-purple-950/60 rounded-xl p-3.5 sm:p-4 border border-purple-500/50 space-y-3">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <div>
+                  <h4 className="text-xs sm:text-sm font-black text-amber-300 flex items-center gap-1.5 flex-wrap">
+                    <Star className="w-4 h-4 text-amber-400 fill-amber-400" />
+                    <span>Snack & Treat Star Pricing Tiers</span>
+                    <span className="text-[10px] text-purple-200 font-semibold bg-purple-900/80 px-2 py-0.5 rounded-full border border-purple-700">
+                      Staple {snackTiersForm.staple}⭐ • Munchies {snackTiersForm.common}⭐ • Treat {snackTiersForm.treat}⭐ • Luxury {snackTiersForm.luxury}⭐
+                    </span>
+                  </h4>
+                  <p className="text-[11px] text-purple-200 font-medium mt-0.5">
+                    Adjust the necessary stars required for each snack category if the default amount does not reflect your family's desired rates!
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  {snackTiersSaved && (
+                    <span className="text-xs font-black text-emerald-400 flex items-center gap-1 bg-emerald-950/80 px-2.5 py-1 rounded-lg border border-emerald-500">
+                      <Check className="w-3.5 h-3.5 stroke-[3]" /> Saved Star Pricing!
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setIsSnackPricingExpanded(!isSnackPricingExpanded)}
+                    className="px-3 py-1.5 rounded-lg bg-purple-800 hover:bg-purple-700 text-yellow-300 text-xs font-black transition-colors flex items-center gap-1 cursor-pointer"
+                  >
+                    <span>{isSnackPricingExpanded ? 'Collapse Rates ▲' : 'Configure Rates ⚙️'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {isSnackPricingExpanded && (
+                <div className="space-y-3 pt-2 border-t border-purple-800/60">
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3 text-slate-900">
+                <div className="bg-white rounded-xl p-2.5 border border-purple-300 flex flex-col justify-between">
+                  <div className="text-[10px] sm:text-xs font-black text-emerald-800 flex items-center gap-1">
+                    <span>🥦</span>
+                    <span>Healthy Staple</span>
+                  </div>
+                  <div className="text-[10px] text-slate-500 font-semibold mb-1">Fruit, veggies, cheese</div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={snackTiersForm.staple}
+                      onChange={(e) => setSnackTiersForm(prev => ({ ...prev, staple: Math.max(0, parseInt(e.target.value) || 0) }))}
+                      className="w-full px-2 py-1.5 text-center font-black text-sm rounded-lg border border-slate-300 focus:outline-purple-500 min-h-[44px]"
+                    />
+                    <span className="text-xs font-black text-amber-600">⭐</span>
+                  </div>
+                </div>
+
+                <div className="bg-white rounded-xl p-2.5 border border-purple-300 flex flex-col justify-between">
+                  <div className="text-[10px] sm:text-xs font-black text-sky-800 flex items-center gap-1">
+                    <span>🥨</span>
+                    <span>Everyday Munchies</span>
+                  </div>
+                  <div className="text-[10px] text-slate-500 font-semibold mb-1">Crackers, bars, pretzels</div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={snackTiersForm.common}
+                      onChange={(e) => setSnackTiersForm(prev => ({ ...prev, common: Math.max(0, parseInt(e.target.value) || 0) }))}
+                      className="w-full px-2 py-1.5 text-center font-black text-sm rounded-lg border border-slate-300 focus:outline-purple-500 min-h-[44px]"
+                    />
+                    <span className="text-xs font-black text-amber-600">⭐</span>
+                  </div>
+                </div>
+
+                <div className="bg-white rounded-xl p-2.5 border border-purple-300 flex flex-col justify-between">
+                  <div className="text-[10px] sm:text-xs font-black text-purple-800 flex items-center gap-1">
+                    <span>🍦</span>
+                    <span>Sweet Treats</span>
+                  </div>
+                  <div className="text-[10px] text-slate-500 font-semibold mb-1">Ice cream, cookies, candy</div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={snackTiersForm.treat}
+                      onChange={(e) => setSnackTiersForm(prev => ({ ...prev, treat: Math.max(0, parseInt(e.target.value) || 0) }))}
+                      className="w-full px-2 py-1.5 text-center font-black text-sm rounded-lg border border-slate-300 focus:outline-purple-500 min-h-[44px]"
+                    />
+                    <span className="text-xs font-black text-amber-600">⭐</span>
+                  </div>
+                </div>
+
+                <div className="bg-white rounded-xl p-2.5 border border-purple-300 flex flex-col justify-between">
+                  <div className="text-[10px] sm:text-xs font-black text-amber-800 flex items-center gap-1">
+                    <span>🧋</span>
+                    <span>Luxury Treats</span>
+                  </div>
+                  <div className="text-[10px] text-slate-500 font-semibold mb-1">Gourmet drinks, outings</div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={snackTiersForm.luxury}
+                      onChange={(e) => setSnackTiersForm(prev => ({ ...prev, luxury: Math.max(0, parseInt(e.target.value) || 0) }))}
+                      className="w-full px-2 py-1.5 text-center font-black text-sm rounded-lg border border-slate-300 focus:outline-purple-500 min-h-[44px]"
+                    />
+                    <span className="text-xs font-black text-amber-600">⭐</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Individual Snack/Treat Custom Pricing Section */}
+              <div className="pt-3 border-t border-purple-500/40">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div>
+                    <h5 className="text-xs sm:text-sm font-black text-amber-300 flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                      <span>Specific Snack Item Star Overrides</span>
+                      {Object.keys(customSnackOverrides).length > 0 && (
+                        <span className="px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 font-black text-[10px] shadow-xs">
+                          {Object.keys(customSnackOverrides).length} customized
+                        </span>
+                      )}
+                    </h5>
+                    <p className="text-[11px] text-purple-200 font-medium mt-0.5">
+                      Need a specific snack or treat to cost more or fewer stars than its category tier? Set custom star amounts below.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsSnackCatalogExpanded(!isSnackCatalogExpanded)}
+                    className="min-h-[44px] px-3.5 py-1.5 rounded-xl border border-amber-400/80 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs flex items-center gap-1.5 cursor-pointer shadow-sm transition-all active:scale-95"
+                  >
+                    <span>{isSnackCatalogExpanded ? 'Hide Catalog' : 'Browse & Edit Items'}</span>
+                    <ChevronDown className={`w-4 h-4 transition-transform ${isSnackCatalogExpanded ? 'rotate-180' : ''}`} />
+                  </button>
+                </div>
+
+                {isSnackCatalogExpanded && (
+                  <div className="mt-3 p-3 bg-white rounded-xl border border-amber-200 space-y-3">
+                    <div className="flex items-center gap-2">
+                      <Search className="w-4 h-4 text-slate-400 shrink-0" />
+                      <input
+                        type="text"
+                        placeholder="Search snacks & treats by name or category..."
+                        value={snackSearchTerm}
+                        onChange={(e) => setSnackSearchTerm(e.target.value)}
+                        className="w-full text-xs font-bold px-3 py-2 rounded-lg border border-slate-200 focus:outline-indigo-500 min-h-[44px]"
+                      />
+                    </div>
+
+                    <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 pr-1">
+                      {CURATED_SNACK_CATALOG
+                        .filter(item => 
+                          !snackSearchTerm || 
+                          item.name.toLowerCase().includes(snackSearchTerm.toLowerCase()) ||
+                          item.description.toLowerCase().includes(snackSearchTerm.toLowerCase()) ||
+                          item.category.toLowerCase().includes(snackSearchTerm.toLowerCase())
+                        )
+                        .map(item => {
+                          const hasOverride = customSnackOverrides[item.id] !== undefined;
+                          const currentCost = getSnackItemStarCost(item, database.settings);
+                          const tierDefault = getStarCostForImportance(item.importance, database.settings);
+
+                          return (
+                            <div key={item.id} className="py-2.5 flex items-center justify-between gap-3">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <span className="text-2xl shrink-0">{item.icon}</span>
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="text-xs font-black text-slate-900 truncate">{item.name}</span>
+                                    {hasOverride ? (
+                                      <span className="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-800 text-[10px] font-black">
+                                        Custom
+                                      </span>
+                                    ) : (
+                                      <span className="text-[10px] font-bold text-slate-500">
+                                        (Tier: {tierDefault}⭐)
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="text-[10px] text-slate-500 font-medium">
+                                    {item.category} • {item.defaultQuantity || '1 serving'}
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <div className="flex items-center border border-slate-300 rounded-lg overflow-hidden bg-slate-50">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleUpdateItemStarCost(item.id, Math.max(0, currentCost - 1))}
+                                    className="min-h-[44px] min-w-[36px] px-2 text-slate-700 hover:bg-slate-200 font-black text-sm flex items-center justify-center cursor-pointer"
+                                  >
+                                    -
+                                  </button>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    max={100}
+                                    value={currentCost}
+                                    onChange={(e) => handleUpdateItemStarCost(item.id, parseInt(e.target.value) || 0)}
+                                    className="w-12 text-center text-xs font-black bg-white py-1 min-h-[44px] focus:outline-none"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => handleUpdateItemStarCost(item.id, currentCost + 1)}
+                                    className="min-h-[44px] min-w-[36px] px-2 text-slate-700 hover:bg-slate-200 font-black text-sm flex items-center justify-center cursor-pointer"
+                                  >
+                                    +
+                                  </button>
+                                </div>
+                                <span className="text-xs font-black text-amber-500">⭐</span>
+                                {hasOverride && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleResetItemStarCost(item.id)}
+                                    className="min-h-[44px] px-2 text-[11px] font-bold text-slate-500 hover:text-rose-600 cursor-pointer ml-1"
+                                    title="Reset to category tier default"
+                                  >
+                                    Reset
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex justify-end pt-1">
+                <button
+                  type="button"
+                  onClick={handleSaveSnackTiers}
+                  className="min-h-[44px] px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs flex items-center gap-1.5 shadow-md active:scale-95 cursor-pointer transition-all"
+                >
+                  <Star className="w-4 h-4 fill-slate-950 text-slate-950" />
+                  <span>Save Star Pricing ⭐</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+          {/* Filter Bar */}
+          <div className="bg-white p-2 sm:p-4 rounded-none sm:rounded-2xl border-x-0 border-y sm:border-2 border-indigo-300 sm:border-indigo-400 shadow-none sm:shadow-2xs space-y-1.5 sm:space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-3">
+              <div>
+                <h3 className="font-black text-slate-800 text-xs sm:text-base flex items-center gap-1.5">
+                  <Clock className="w-4 h-4 text-indigo-600" />
+                  Chore Verification & Incomplete Reasons
+                </h3>
+                <p className="hidden sm:block text-xs text-slate-500 font-bold">
+                  Inspect task completions and reasons submitted by your kids when tasks couldn't be done.
+                </p>
+              </div>
+
+              {/* Date selector quick buttons */}
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <input
+                  type="date"
+                  value={activityDateFilter === 'all' ? '' : activityDateFilter}
+                  onChange={(e) => setActivityDateFilter(e.target.value || 'all')}
+                  className="px-2 py-1 rounded-lg border border-yellow-300 text-xs font-black text-slate-700 focus:outline-indigo-500 bg-yellow-50"
+                  title="Filter by specific date"
+                />
+                <button
+                  onClick={() => setActivityDateFilter(todayStr)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-black border transition-colors cursor-pointer ${
+                    activityDateFilter === todayStr
+                      ? 'bg-indigo-900 text-white border-indigo-900'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  Today
+                </button>
+                <button
+                  onClick={() => setActivityDateFilter('all')}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-black border transition-colors cursor-pointer ${
+                    activityDateFilter === 'all'
+                      ? 'bg-indigo-900 text-white border-indigo-900'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  All Dates
+                </button>
+              </div>
+            </div>
+
+            {/* Sub-Filters */}
+            <div className="flex flex-wrap items-center gap-1 sm:gap-1.5 pt-1.5 border-t border-slate-100 text-[11px] sm:text-xs">
+              <span className="text-slate-400 font-black uppercase tracking-wider text-[10px] sm:text-xs">Kid:</span>
+              <button
+                onClick={() => setActivityKidFilter('all')}
+                className={`px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg font-black transition-colors cursor-pointer ${
+                  activityKidFilter === 'all' ? 'bg-indigo-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`}
+              >
+                All Kids
+              </button>
+              {database.kids.map((k) => (
+                <button
+                  key={k.id}
+                  onClick={() => setActivityKidFilter(k.id)}
+                  className={`px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg font-black flex items-center gap-1 transition-colors cursor-pointer ${
+                    activityKidFilter === k.id ? 'bg-indigo-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  }`}
+                >
+                  <span>{k.avatar}</span>
+                  <span>{k.name}</span>
+                </button>
+              ))}
+
+              <span className="text-slate-400 font-black uppercase tracking-wider text-[10px] sm:text-xs ml-auto">Verification & Status:</span>
+              <button
+                onClick={() => {
+                  setActivityStatusFilter('all');
+                  setActivityVerificationFilter('all');
+                }}
+                className={`px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg font-black transition-colors cursor-pointer ${
+                  activityStatusFilter === 'all' && activityVerificationFilter === 'all'
+                    ? 'bg-indigo-900 text-white'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`}
+              >
+                All
+              </button>
+              <button
+                onClick={() => {
+                  setActivityStatusFilter('completed');
+                  setActivityVerificationFilter('unverified');
+                  setActivityDateFilter('all');
+                }}
+                className={`px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg font-black transition-colors cursor-pointer flex items-center gap-1 ${
+                  activityVerificationFilter === 'unverified'
+                    ? 'bg-amber-500 text-slate-950 font-black'
+                    : 'bg-amber-100 text-amber-900 hover:bg-amber-200'
+                }`}
+              >
+                <span>⏳ Needs Confirmation</span>
+                {pendingVerificationChores.length > 0 && (
+                  <span className="px-1.5 py-0.1 text-[9px] rounded-full bg-amber-600 text-white font-black">
+                    {pendingVerificationChores.length}
+                  </span>
+                )}
+              </button>
+              <button
+                onClick={() => {
+                  setActivityStatusFilter('completed');
+                  setActivityVerificationFilter('verified');
+                }}
+                className={`px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg font-black transition-colors cursor-pointer ${
+                  activityVerificationFilter === 'verified'
+                    ? 'bg-emerald-700 text-white'
+                    : 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                }`}
+              >
+                ✅ Verified
+              </button>
+              <button
+                onClick={() => {
+                  setActivityStatusFilter('skipped');
+                  setActivityVerificationFilter('all');
+                }}
+                className={`px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg font-black transition-colors cursor-pointer ${
+                  activityStatusFilter === 'skipped'
+                    ? 'bg-orange-700 text-white'
+                    : 'bg-orange-50 text-orange-800 hover:bg-orange-100'
+                }`}
+              >
+                ⚠️ Skipped
+              </button>
+            </div>
+          </div>
+
+          {/* Activity Logs Feed */}
+          <div className="space-y-1 sm:space-y-2">
+            {filteredLogs.length === 0 ? (
+              <div className="bg-white rounded-none sm:rounded-2xl p-6 sm:p-10 text-center border-x-0 border-y sm:border-2 border-dashed border-slate-200">
+                <div className="text-3xl mb-1">📋</div>
+                <h4 className="font-black text-slate-800 text-sm sm:text-base">No activity logged for this date</h4>
+                <p className="text-[11px] sm:text-xs text-slate-500 font-bold mt-0.5 max-w-sm mx-auto">
+                  When your kids check off completed chores or submit reasons for skipped tasks, they will appear here.
+                </p>
+              </div>
+            ) : (
+              filteredLogs.map((log) => {
+                const chore = database.chores.find((c) => c.id === log.choreId);
+                const kid = database.kids.find((k) => k.id === log.kidId);
+                const isCompleted = log.status === 'completed';
+                const isSkipped = log.status === 'skipped';
+
+                return (
+                  <div
+                    key={log.id}
+                    className={`p-2 sm:p-3.5 rounded-none sm:rounded-xl border-x-0 border-y sm:border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-3 ${
+                      isCompleted
+                        ? 'bg-white border-emerald-400 sm:border-t-2 sm:border-l-2 sm:border-t-emerald-100 sm:border-l-emerald-100'
+                        : isSkipped
+                        ? 'bg-orange-50/70 border-orange-400 sm:border-t-2 sm:border-l-2 sm:border-t-orange-100 sm:border-l-orange-100'
+                        : 'bg-white border-slate-300 sm:border-t-2 sm:border-l-2 sm:border-t-slate-100 sm:border-l-slate-100'
+                    }`}
+                  >
+                    {/* Left: Kid & Chore details */}
+                    <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0">
+                      <div
+                        className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center text-lg sm:text-2xl shrink-0 shadow-2xs border border-white"
+                        style={{ backgroundColor: `${kid?.color || '#f59e0b'}30` }}
+                      >
+                        {kid?.avatar || '⭐'}
+                      </div>
+
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-black text-slate-800 text-xs sm:text-sm">
+                            {kid?.name || 'Child'}
+                          </span>
+                          <span className="text-slate-400 text-xs">•</span>
+                          <span className="text-xs font-bold text-slate-700 truncate max-w-[140px] sm:max-w-none">
+                            {chore?.title || 'Chore'}
+                          </span>
+
+                          {/* Status Badge */}
+                          {isCompleted && (
+                            <span className="inline-flex items-center gap-0.5 text-[10px] sm:text-[11px] font-black px-2 py-0.2 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
+                              <Check className="w-3 h-3 stroke-[3]" />
+                              +{log.starsAwarded} ⭐
+                            </span>
+                          )}
+
+                          {isSkipped && (
+                            <span className="inline-flex items-center gap-0.5 text-[10px] sm:text-[11px] font-black px-2 py-0.2 rounded-full bg-orange-100 text-orange-900 border border-orange-300">
+                              <AlertTriangle className="w-3 h-3 text-orange-600" />
+                              Skipped
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Skipped Reason Box */}
+                        {isSkipped && (
+                          <div className="mt-1 p-1.5 sm:p-2 rounded-lg bg-orange-100/70 border border-orange-200 text-[11px] text-orange-900">
+                            <div className="font-black flex items-center gap-1">
+                              <span>Reason:</span>
+                              <span className="uppercase text-[9px] font-black bg-orange-200 px-1.5 py-0.2 rounded-full">
+                                {log.skippedReasonCategory?.replace('_', ' ')}
+                              </span>
+                            </div>
+                            {log.skippedReason && (
+                              <p className="mt-0.5 text-orange-950 font-bold italic">
+                                "{log.skippedReason}"
+                              </p>
+                            )}
+                          </div>
+                        )}
+
+                        {/* Timestamp */}
+                        {log.completedAt && (
+                          <p className="text-[10px] text-slate-400 font-bold mt-0.5">
+                            {new Date(log.completedAt).toLocaleTimeString(undefined, {
+                              hour: 'numeric',
+                              minute: '2-digit',
+                            })}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Right: Parent Verification & Action buttons */}
+                    <div className="flex items-center gap-1.5 shrink-0 justify-end pt-1 sm:pt-0 border-t sm:border-t-0 border-slate-100">
+                      {isCompleted && (
+                        log.verifiedByParent ? (
+                          <button
+                            onClick={() => handleToggleParentVerification(log.id)}
+                            className="px-2.5 py-1 rounded-xl text-[10px] sm:text-[11px] font-black border flex items-center gap-1 bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100 transition-colors cursor-pointer"
+                            title="Click to toggle verification status"
+                          >
+                            <Check className="w-3 h-3 stroke-[3] text-emerald-600" />
+                            <span>Verified ✓</span>
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() => handleConfirmChore(log.id)}
+                            className="px-3 py-1.5 rounded-xl text-[10px] sm:text-[11px] font-black shadow-xs flex items-center gap-1 bg-emerald-600 hover:bg-emerald-500 text-white transition-all cursor-pointer active:scale-95"
+                            title="Confirm and verify this completed chore"
+                          >
+                            <Check className="w-3.5 h-3.5 stroke-[3]" />
+                            <span>Confirm Chore ✓</span>
+                          </button>
+                        )
+                      )}
+
+                      <ActionMenu
+                        id={`menu-log-${log.id}`}
+                        label="Menu"
+                        items={[
+                          ...(isCompleted
+                            ? [
+                                {
+                                  id: 'verify',
+                                  label: log.verifiedByParent ? 'Unmark Verified' : 'Mark Verified',
+                                  icon: <Check className="w-3.5 h-3.5" />,
+                                  variant: (log.verifiedByParent ? 'default' : 'success') as 'default' | 'success',
+                                  onClick: () => handleToggleParentVerification(log.id),
+                                },
+                              ]
+                            : []),
+                          ...(kid
+                            ? [
+                                {
+                                  id: 'bonus',
+                                  label: 'Award Bonus Stars',
+                                  icon: <Sparkles className="w-3.5 h-3.5" />,
+                                  variant: 'warning' as const,
+                                  onClick: () => {
+                                    setBonusStarModalKid(kid);
+                                    setBonusStarsAmount(5);
+                                    setBonusStarReason(`Great job on ${chore?.title || 'chores'}!`);
+                                  },
+                                },
+                              ]
+                            : []),
+                          {
+                            id: 'reset',
+                            label: 'Reset / Reopen Task',
+                            icon: <RotateCcw className="w-3.5 h-3.5" />,
+                            variant: 'danger' as const,
+                            onClick: () => handleReopenTask(log.id),
+                          },
+                        ]}
+                      />
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB: YEARLY ACTIVITY & WEATHER CALENDAR */}
+      {activeTab === 'calendar' && (
+        <CalendarView
+          database={database}
+          activeKid={null}
+          onUpdateDatabase={onUpdateDatabase}
+          onClose={() => setActiveTab('activity')}
+        />
+      )}
+
+      {/* TAB: WEEKLY DINNER MENU & MEAL VOTING PLANNER */}
+      {activeTab === 'menu' && (
+        <WeeklyMenuModal
+          isOpen={true}
+          onClose={() => setActiveTab('activity')}
+          database={database}
+          onUpdateDatabase={onUpdateDatabase}
+          isParentMode={true}
+        />
+      )}
+
+      {/* TAB 2: CHORES & CATEGORIES MANAGER */}
+      {activeTab === 'chores' && (
+        <div className="space-y-1 sm:space-y-4 animate-fade-in">
+          {/* Categories Management Section */}
+          <div className="bg-white p-2 sm:p-5 rounded-none sm:rounded-2xl border-x-0 border-y sm:border-2 border-yellow-400 shadow-none sm:shadow-2xs space-y-1.5 sm:space-y-3">
+            <div className="flex items-center justify-between gap-1.5">
+              <div>
+                <h3 className="font-black text-slate-800 text-xs sm:text-base">
+                  Chore Categories ({database.categories.length})
+                </h3>
+                <p className="hidden sm:block text-xs text-slate-500 font-bold">
+                  Organize daily missions by room, routine, or time of day.
+                </p>
+              </div>
+              <button
+                id="btn-add-category"
+                onClick={() => {
+                  sound.playTap();
+                  setEditingCategory({});
+                }}
+                className="px-2.5 py-1 sm:px-4 sm:py-2 rounded-lg sm:rounded-xl bg-indigo-900 hover:bg-indigo-800 text-white font-black text-xs flex items-center gap-1 transition-all shadow-xs active:scale-95 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5 stroke-[3]" />
+                <span>Add Category</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1 sm:gap-2.5">
+              {database.categories.map((cat) => {
+                const timeStatus = checkCategoryTimeWindow(cat);
+                return (
+                  <div
+                    key={cat.id}
+                    className="p-2 sm:p-3 rounded-lg sm:rounded-xl border border-slate-200 flex items-center justify-between gap-2 hover:border-yellow-400 transition-colors bg-white shadow-none sm:shadow-2xs"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div
+                        className="w-8 h-8 sm:w-10 sm:h-10 rounded-lg flex items-center justify-center text-sm sm:text-base shrink-0 border border-white shadow-2xs"
+                        style={{ backgroundColor: `${cat.color}30` }}
+                      >
+                        {cat.color === '#f59e0b' ? '🌅' : cat.color === '#8b5cf6' ? '🛏️' : cat.color === '#3b82f6' ? '📚' : cat.color === '#6366f1' ? '🌙' : '🏠'}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-black text-xs sm:text-sm text-slate-800 truncate">
+                          {cat.name}
+                        </div>
+                        <div className="text-[10px] sm:text-[11px] text-slate-400 font-bold truncate">
+                          {database.chores.filter((c) => c.categoryId === cat.id).length} chores
+                        </div>
+                        {cat.timeWindow?.enabled ? (
+                          <div className="mt-1 flex items-center gap-1">
+                            <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-900 border border-amber-200 inline-flex items-center gap-1">
+                              <Clock className="w-2.5 h-2.5 text-amber-600" />
+                              {formatTime12Hour(cat.timeWindow.startTime)} – {formatTime12Hour(cat.timeWindow.endTime)}
+                            </span>
+                            {timeStatus.isAllowed ? (
+                              <span className="text-[9px] font-black text-emerald-600 bg-emerald-50 px-1 py-0.5 rounded border border-emerald-200">
+                                Open
+                              </span>
+                            ) : (
+                              <span className="text-[9px] font-black text-amber-700 bg-amber-50 px-1 py-0.5 rounded border border-amber-200">
+                                Locked
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="mt-1">
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-500 inline-flex items-center gap-1">
+                              <Clock className="w-2.5 h-2.5 text-slate-400" />
+                              Anytime
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1">
+                      <ActionMenu
+                        id={`menu-cat-${cat.id}`}
+                        label="Menu"
+                        items={[
+                          {
+                            id: 'edit',
+                            label: 'Edit Category & Schedule',
+                            icon: <Edit2 className="w-3.5 h-3.5" />,
+                            onClick: () => setEditingCategory(cat),
+                          },
+                          {
+                            id: 'toggle-window',
+                            label: cat.timeWindow?.enabled ? 'Disable Time Frame (Allow Anytime)' : 'Enable Time Frame',
+                            icon: <Clock className="w-3.5 h-3.5" />,
+                            onClick: () => {
+                              handleUpdateCategoryTimeWindow(
+                                cat.id,
+                                !cat.timeWindow?.enabled,
+                                cat.timeWindow?.startTime || '06:00',
+                                cat.timeWindow?.endTime || '11:00'
+                              );
+                            },
+                          },
+                          {
+                            id: 'delete',
+                            label: 'Delete Category',
+                            icon: <Trash2 className="w-3.5 h-3.5" />,
+                            variant: 'danger',
+                            onClick: () => handleDeleteCategory(cat.id),
+                          },
+                        ]}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Time-Gated Chore Categories Scheduler Table */}
+          <div className="bg-white p-2 sm:p-5 rounded-none sm:rounded-2xl border-x-0 border-y sm:border-2 border-yellow-400 shadow-none sm:shadow-2xs space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-amber-500/20 text-amber-900 flex items-center justify-center text-xl shrink-0">
+                  ⏰
+                </div>
+                <div>
+                  <h3 className="font-black text-slate-800 text-xs sm:text-base flex items-center gap-1.5">
+                    <span>Category Check-Off Time Frames</span>
+                    <span className="px-2 py-0.5 rounded-full bg-indigo-900 text-white text-[10px] font-black">
+                      Timed Routines
+                    </span>
+                  </h3>
+                  <p className="text-[11px] sm:text-xs text-slate-500 font-bold">
+                    Ensure chores are completed in a timely manner by setting check-off hours for each category. Kids can only check off tasks during these hours!
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Interactive Schedule Table */}
+            <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+              {database.categories.map((cat) => {
+                const isEnabled = !!cat.timeWindow?.enabled;
+                const startTime = cat.timeWindow?.startTime || '06:00';
+                const endTime = cat.timeWindow?.endTime || '11:00';
+                const timeStatus = checkCategoryTimeWindow(cat);
+
+                return (
+                  <div
+                    key={`sched-${cat.id}`}
+                    className={`p-3 sm:p-4 transition-colors flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${
+                      isEnabled ? 'bg-amber-50/40 hover:bg-amber-50/70' : 'bg-slate-50/50 hover:bg-slate-50'
+                    }`}
+                  >
+                    {/* Left: Category info & Toggle */}
+                    <div className="flex items-center gap-3 min-w-[220px]">
+                      <div
+                        className="w-10 h-10 rounded-xl flex items-center justify-center text-lg shrink-0 shadow-2xs border border-white"
+                        style={{ backgroundColor: `${cat.color}30` }}
+                      >
+                        {cat.color === '#f59e0b' ? '🌅' : cat.color === '#8b5cf6' ? '🛏️' : cat.color === '#3b82f6' ? '📚' : cat.color === '#6366f1' ? '🌙' : '🏠'}
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-black text-sm text-slate-900">{cat.name}</span>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-200/80 text-slate-700">
+                            {database.chores.filter((c) => c.categoryId === cat.id).length} chores
+                          </span>
+                        </div>
+                        <div className="mt-0.5">
+                          {isEnabled ? (
+                            <span className="text-[10px] font-bold text-amber-900 flex items-center gap-1">
+                              <span>Window:</span>
+                              <strong className="font-black">{formatTime12Hour(startTime)} – {formatTime12Hour(endTime)}</strong>
+                              {timeStatus.isAllowed ? (
+                                <span className="text-emerald-700 font-black ml-1">(🟢 Open Now)</span>
+                              ) : (
+                                <span className="text-amber-800 font-black ml-1">(🔒 Locked)</span>
+                              )}
+                            </span>
+                          ) : (
+                            <span className="text-[10px] font-bold text-slate-400">
+                              🔓 Any time (no time restrictions applied)
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Middle: Controls (Time Pickers & Presets) */}
+                    <div className="flex-1 flex flex-col sm:flex-row sm:items-center gap-3">
+                      {/* Enable Switch */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleUpdateCategoryTimeWindow(cat.id, !isEnabled, startTime, endTime);
+                        }}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center gap-1.5 shrink-0 ${
+                          isEnabled
+                            ? 'bg-amber-500 text-slate-950 shadow-xs hover:bg-amber-400'
+                            : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+                        }`}
+                      >
+                        <Clock className="w-3.5 h-3.5" />
+                        <span>{isEnabled ? 'Time Gate Active' : 'Enable Time Gate'}</span>
+                      </button>
+
+                      {isEnabled && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <div className="flex items-center gap-1.5 bg-white px-2.5 py-1 rounded-xl border border-slate-200 shadow-2xs">
+                            <label className="text-[10px] font-black text-slate-400 uppercase">From</label>
+                            <input
+                              type="time"
+                              value={startTime}
+                              onChange={(e) => {
+                                handleUpdateCategoryTimeWindow(cat.id, true, e.target.value, endTime);
+                              }}
+                              className="text-xs font-black text-slate-900 bg-transparent focus:outline-none cursor-pointer"
+                            />
+                            <span className="text-slate-300 font-black">–</span>
+                            <label className="text-[10px] font-black text-slate-400 uppercase">To</label>
+                            <input
+                              type="time"
+                              value={endTime}
+                              onChange={(e) => {
+                                handleUpdateCategoryTimeWindow(cat.id, true, startTime, e.target.value);
+                              }}
+                              className="text-xs font-black text-slate-900 bg-transparent focus:outline-none cursor-pointer"
+                            />
+                          </div>
+
+                          {/* Quick Preset Buttons */}
+                          <div className="flex items-center gap-1 flex-wrap text-[10px] font-bold">
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateCategoryTimeWindow(cat.id, true, '06:00', '11:00')}
+                              className="px-2 py-1 rounded-lg bg-yellow-100 hover:bg-yellow-200 text-yellow-900 border border-yellow-300 cursor-pointer transition-colors"
+                              title="Set 06:00 AM – 11:00 AM"
+                            >
+                              🌅 Morning
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateCategoryTimeWindow(cat.id, true, '12:00', '19:00')}
+                              className="px-2 py-1 rounded-lg bg-sky-100 hover:bg-sky-200 text-sky-900 border border-sky-300 cursor-pointer transition-colors"
+                              title="Set 12:00 PM – 07:00 PM"
+                            >
+                              ☀️ Afternoon
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateCategoryTimeWindow(cat.id, true, '18:00', '21:30')}
+                              className="px-2 py-1 rounded-lg bg-indigo-100 hover:bg-indigo-200 text-indigo-900 border border-indigo-300 cursor-pointer transition-colors"
+                              title="Set 06:00 PM – 09:30 PM"
+                            >
+                              🌙 Evening
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateCategoryTimeWindow(cat.id, true, '15:00', '18:00')}
+                              className="px-2 py-1 rounded-lg bg-purple-100 hover:bg-purple-200 text-purple-900 border border-purple-300 cursor-pointer transition-colors"
+                              title="Set 03:00 PM – 06:00 PM"
+                            >
+                              🏫 After School
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Chores Management Section */}
+          <div className="bg-white p-2 sm:p-5 rounded-none sm:rounded-2xl border-x-0 border-y sm:border-2 border-indigo-400 shadow-none sm:shadow-2xs space-y-1.5 sm:space-y-3">
+            <div className="flex items-center justify-between gap-1.5">
+              <div>
+                <h3 className="font-black text-slate-800 text-xs sm:text-base">
+                  Tasks & Chores List ({database.chores.length})
+                </h3>
+                <p className="hidden sm:block text-xs text-slate-500 font-bold">
+                  Assign chore frequencies, star point values, and assign to specific kids.
+                </p>
+              </div>
+              <button
+                id="btn-add-chore"
+                onClick={() => {
+                  sound.playTap();
+                  setEditingChore({
+                    categoryId: database.categories[0]?.id || '',
+                    stars: 3,
+                    frequency: 'daily',
+                    timeOfDay: 'morning',
+                    assignedKidIds: ['all'],
+                    isActive: true,
+                  });
+                }}
+                className="px-2.5 py-1 sm:px-4 sm:py-2.5 rounded-lg sm:rounded-xl bg-indigo-900 hover:bg-indigo-800 text-white font-black text-xs sm:text-sm flex items-center gap-1 transition-all shadow-xs active:scale-95 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5 stroke-[3]" />
+                <span>Create Chore</span>
+              </button>
+            </div>
+
+            {/* Chore List Cards */}
+            <div className="space-y-1 sm:space-y-2">
+              {database.chores.map((chore) => {
+                const category = database.categories.find((c) => c.id === chore.categoryId);
+                return (
+                  <div
+                    key={chore.id}
+                    className={`p-2 sm:p-3 rounded-none sm:rounded-xl border-x-0 border-y sm:border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2.5 ${
+                      chore.isActive
+                        ? 'bg-white border-slate-200 hover:border-yellow-400 shadow-none sm:shadow-2xs'
+                        : 'bg-slate-50 border-slate-200 opacity-60'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0">
+                      <span className="text-lg sm:text-2xl p-1 sm:p-1.5 rounded-xl bg-yellow-100 border border-yellow-300 shadow-2xs shrink-0">
+                        {chore.icon || '⭐'}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-black text-slate-800 text-xs sm:text-sm truncate max-w-[180px] sm:max-w-none">
+                            {chore.title}
+                          </span>
+                          <span className="inline-flex items-center gap-0.5 px-2 py-0.2 rounded-full text-[10px] sm:text-xs font-black bg-yellow-400 text-slate-900 border border-yellow-300">
+                            ⭐ {chore.stars}
+                          </span>
+                          <span className="text-[10px] sm:text-xs font-bold px-1.5 py-0.2 rounded-md bg-slate-100 text-slate-700">
+                            {category?.name || 'Uncategorized'}
+                          </span>
+                          {category?.timeWindow?.enabled && (
+                            <span className="text-[10px] sm:text-xs font-bold px-1.5 py-0.2 rounded-md bg-amber-50 text-amber-900 border border-amber-200 inline-flex items-center gap-0.5">
+                              <Clock className="w-2.5 h-2.5 text-amber-600" />
+                              {formatTime12Hour(category.timeWindow.startTime)} – {formatTime12Hour(category.timeWindow.endTime)}
+                            </span>
+                          )}
+                          <span className="text-[10px] sm:text-xs font-bold px-1.5 py-0.2 rounded-md bg-indigo-50 text-indigo-700 capitalize">
+                            {chore.frequency}
+                          </span>
+                          <span className="text-[10px] sm:text-xs font-bold px-1.5 py-0.2 rounded-md bg-pink-50 text-pink-700 capitalize">
+                            {chore.timeOfDay}
+                          </span>
+                        </div>
+                        {chore.description && (
+                          <p className="text-[11px] text-slate-500 font-bold mt-0.5 truncate">{chore.description}</p>
+                        )}
+                        <div className="text-[10px] text-slate-400 font-bold mt-0.5 truncate">
+                          Assigned:{' '}
+                          {chore.assignedKidIds?.includes('all')
+                            ? 'All Kids'
+                            : chore.assignedKidIds
+                                ?.map((kidId) => database.kids.find((k) => k.id === kidId)?.name)
+                                .filter(Boolean)
+                                .join(', ') || 'All Kids'}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 justify-end shrink-0 pt-1 sm:pt-0 border-t sm:border-t-0 border-slate-100">
+                      <span
+                        className={`px-2 py-0.5 rounded-lg text-[10px] sm:text-xs font-black ${
+                          chore.isActive
+                            ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                            : 'bg-slate-200 text-slate-600'
+                        }`}
+                      >
+                        {chore.isActive ? 'Active' : 'Paused'}
+                      </span>
+
+                      <ActionMenu
+                        id={`menu-chore-${chore.id}`}
+                        label="Menu"
+                        items={[
+                          {
+                            id: 'toggle-active',
+                            label: chore.isActive ? 'Pause Chore' : 'Activate Chore',
+                            icon: chore.isActive ? <X className="w-3.5 h-3.5" /> : <Check className="w-3.5 h-3.5" />,
+                            variant: chore.isActive ? 'warning' : 'success',
+                            onClick: () => handleToggleChoreActive(chore.id),
+                          },
+                          {
+                            id: 'edit',
+                            label: 'Edit Chore',
+                            icon: <Edit2 className="w-3.5 h-3.5" />,
+                            onClick: () => setEditingChore(chore),
+                          },
+                          {
+                            id: 'delete',
+                            label: 'Delete Chore',
+                            icon: <Trash2 className="w-3.5 h-3.5" />,
+                            variant: 'danger',
+                            onClick: () => handleDeleteChore(chore.id),
+                          },
+                        ]}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: REWARDS & CLAIMS */}
+      {activeTab === 'rewards' && (
+        <div className="space-y-2 sm:space-y-4 animate-fade-in">
+          {/* Quick 1-Click Kid Access Control for Reward Store */}
+          <div
+            className={`p-3 sm:p-4 rounded-xl sm:rounded-2xl border-2 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs ${
+              database.settings.pauseRewardStore
+                ? 'bg-amber-50 border-amber-400 text-amber-950'
+                : 'bg-emerald-50/80 border-emerald-300 text-emerald-950'
+            }`}
+          >
+            <div className="flex items-center gap-3">
+              <div
+                className={`w-10 h-10 rounded-xl flex items-center justify-center text-xl font-black shrink-0 ${
+                  database.settings.pauseRewardStore
+                    ? 'bg-amber-200 text-amber-800'
+                    : 'bg-emerald-200 text-emerald-800'
+                }`}
+              >
+                {database.settings.pauseRewardStore ? '⏸️' : '🎁'}
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="font-black text-xs sm:text-sm">
+                    Reward Store Kid Access:
+                  </span>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${
+                      database.settings.pauseRewardStore
+                        ? 'bg-amber-200 text-amber-950 border border-amber-300'
+                        : 'bg-emerald-200 text-emerald-950 border border-emerald-300'
+                    }`}
+                  >
+                    {database.settings.pauseRewardStore ? 'Paused for Kids' : 'Active (Open for Kids)'}
+                  </span>
+                </div>
+                <p className="text-[11px] font-bold opacity-80 mt-0.5">
+                  {database.settings.pauseRewardStore
+                    ? database.settings.pauseRewardStoreReason
+                      ? `Reason shown to kids: "${database.settings.pauseRewardStoreReason}"`
+                      : 'Kids are temporarily restricted from claiming prizes. Stars are safely preserved.'
+                    : 'Kids can browse the store catalog and redeem their earned stars for rewards.'}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              id="btn-quick-toggle-reward-store-pause"
+              onClick={() => {
+                sound.playTap();
+                const newPaused = !database.settings.pauseRewardStore;
+                const updatedSettings = {
+                  ...database.settings,
+                  pauseRewardStore: newPaused,
+                };
+                setSettingsForm((prev) => ({ ...prev, pauseRewardStore: newPaused }));
+                onUpdateDatabase({
+                  ...database,
+                  settings: updatedSettings,
+                });
+              }}
+              className={`min-h-[40px] px-3.5 py-2 rounded-xl font-black text-xs sm:text-sm transition-all active:scale-95 cursor-pointer shadow-xs whitespace-nowrap ${
+                database.settings.pauseRewardStore
+                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                  : 'bg-amber-500 hover:bg-amber-600 text-slate-950'
+              }`}
+            >
+              {database.settings.pauseRewardStore ? '▶️ Resume / Unpause Store' : '⏸️ Pause Store for Kids'}
+            </button>
+          </div>
+
+          {/* Pending Kid Claims Queue */}
+          <div className="bg-white p-2 sm:p-5 rounded-none sm:rounded-2xl border-x-0 border-y sm:border-2 border-pink-400 shadow-none sm:shadow-2xs space-y-1.5 sm:space-y-3">
+            <div>
+              <h3 className="font-black text-slate-800 text-xs sm:text-base flex items-center gap-1.5">
+                <Gift className="w-4 h-4 text-pink-500" />
+                Kid Reward Claims Queue ({database.redemptions.length})
+              </h3>
+              <p className="hidden sm:block text-xs text-slate-500 font-bold">
+                Approve, mark fulfilled, or refund star purchases from the Reward Store.
+              </p>
+            </div>
+
+            {database.redemptions.length === 0 ? (
+              <div className="text-center py-4 sm:py-6 text-slate-400 bg-yellow-50/50 rounded-lg sm:rounded-xl border border-dashed border-yellow-200">
+                <Gift className="w-6 h-6 mx-auto mb-1 opacity-40 text-pink-500" />
+                <p className="text-xs font-bold text-slate-600">No reward claims submitted yet.</p>
+              </div>
+            ) : (
+              <div className="space-y-1 sm:space-y-2">
+                {database.redemptions.map((redemption) => {
+                  const kid = database.kids.find((k) => k.id === redemption.kidId);
+                  return (
+                    <div
+                      key={redemption.id}
+                      className="p-2 sm:p-3 rounded-none sm:rounded-xl border-x-0 border-y sm:border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-3 bg-white shadow-none sm:shadow-2xs"
+                    >
+                      <div className="flex items-center gap-2 sm:gap-3">
+                        <span className="text-xl sm:text-2xl p-1 sm:p-1.5 rounded-xl bg-yellow-100 border border-yellow-300 shrink-0">
+                          {redemption.rewardIcon || '🎁'}
+                        </span>
+                        <div>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-black text-xs sm:text-sm text-slate-800">
+                              {redemption.rewardTitle}
+                            </span>
+                            <span className="text-[10px] sm:text-xs font-black text-slate-900 bg-yellow-400 px-2 py-0.2 rounded-full border border-yellow-300">
+                              {redemption.starCost} ⭐
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-500 font-bold">
+                            Claimed by <strong>{kid?.name}</strong> •{' '}
+                            {new Date(redemption.date).toLocaleDateString(undefined, {
+                              month: 'short',
+                              day: 'numeric',
+                            })}
+                          </div>
+                          {redemption.notes && (
+                            <div className="text-[11px] text-pink-700 font-bold italic mt-0.5">
+                              "{redemption.notes}"
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 justify-end shrink-0 pt-1 sm:pt-0 border-t sm:border-t-0 border-slate-100">
+                        {redemption.status === 'pending' ? (
+                          <ActionMenu
+                            id={`menu-redemption-${redemption.id}`}
+                            label="Review"
+                            buttonClassName="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-black hover:bg-emerald-700 shadow-xs cursor-pointer inline-flex items-center gap-1"
+                            items={[
+                              {
+                                id: 'fulfill',
+                                label: 'Approve & Mark Fulfilled',
+                                icon: <Check className="w-3.5 h-3.5" />,
+                                variant: 'success',
+                                onClick: () => handleUpdateRedemptionStatus(redemption.id, 'fulfilled'),
+                              },
+                              {
+                                id: 'refund',
+                                label: 'Refund Stars',
+                                icon: <RotateCcw className="w-3.5 h-3.5" />,
+                                variant: 'danger',
+                                onClick: () => handleUpdateRedemptionStatus(redemption.id, 'rejected'),
+                              },
+                            ]}
+                          />
+                        ) : (
+                          <span
+                            className={`px-2 py-0.5 rounded-lg text-[10px] sm:text-xs font-black uppercase tracking-wider ${
+                              redemption.status === 'fulfilled'
+                                ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                                : 'bg-rose-100 text-rose-800 border border-rose-300'
+                            }`}
+                          >
+                            {redemption.status}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Reward Catalog Management */}
+          <div className="bg-white p-2 sm:p-5 rounded-none sm:rounded-2xl border-x-0 border-y sm:border-2 border-yellow-400 shadow-none sm:shadow-2xs space-y-1.5 sm:space-y-3">
+            <div className="flex items-center justify-between gap-1.5">
+              <div>
+                <h3 className="font-black text-slate-800 text-xs sm:text-base">
+                  Reward Catalog Items ({database.rewards.length})
+                </h3>
+                <p className="hidden sm:block text-xs text-slate-500 font-bold">
+                  Set up motivating rewards, treats, screen time passes, or allowance bonuses.
+                </p>
+              </div>
+              <button
+                id="btn-add-reward"
+                onClick={() => {
+                  sound.playTap();
+                  setEditingReward({
+                    starCost: 25,
+                    category: 'treat',
+                    maxPerWeek: 2,
+                    isActive: true,
+                  });
+                }}
+                className="px-2.5 py-1 sm:px-4 sm:py-2 rounded-lg sm:rounded-xl bg-indigo-900 hover:bg-indigo-800 text-white font-black text-xs flex items-center gap-1 transition-all shadow-xs active:scale-95 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5 stroke-[3]" />
+                <span>Add Item</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 sm:gap-3">
+              {database.rewards.map((reward) => (
+                <div
+                  key={reward.id}
+                  className="p-2.5 sm:p-3.5 rounded-lg sm:rounded-xl border border-slate-200 flex flex-col justify-between hover:border-yellow-400 transition-all bg-white shadow-none sm:shadow-2xs"
+                >
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <span className="text-2xl p-1.5 rounded-xl bg-yellow-100 border border-yellow-300 shadow-2xs">
+                        {reward.icon || '🎁'}
+                      </span>
+                      <span className="font-black text-slate-900 bg-yellow-400 px-2.5 py-0.5 rounded-full text-xs border border-yellow-300">
+                        ⭐ {reward.starCost}
+                      </span>
+                    </div>
+                    <h4 className="font-black text-slate-800 text-xs sm:text-sm mb-0.5">{reward.title}</h4>
+                    <p className="text-[11px] text-slate-500 font-bold mb-2 line-clamp-2">{reward.description}</p>
+                  </div>
+
+                  <div className="flex items-center justify-between pt-1.5 border-t border-slate-100">
+                    <span className="text-[10px] text-slate-400 capitalize font-bold">
+                      {reward.category.replace('_', ' ')}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <ActionMenu
+                        id={`menu-reward-${reward.id}`}
+                        label="Menu"
+                        items={[
+                          {
+                            id: 'edit',
+                            label: 'Edit Reward',
+                            icon: <Edit2 className="w-3.5 h-3.5" />,
+                            onClick: () => setEditingReward(reward),
+                          },
+                          {
+                            id: 'delete',
+                            label: 'Delete Reward',
+                            icon: <Trash2 className="w-3.5 h-3.5" />,
+                            variant: 'danger',
+                            onClick: () => handleDeleteReward(reward.id),
+                          },
+                        ]}
+                      />
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: KIDS PROFILES */}
+      {activeTab === 'kids' && (
+        <div className="space-y-1 sm:space-y-4 animate-fade-in">
+          <div className="bg-white p-2 sm:p-5 rounded-none sm:rounded-2xl border-x-0 border-y sm:border-2 border-indigo-400 shadow-none sm:shadow-2xs space-y-1.5 sm:space-y-3">
+            <div className="flex items-center justify-between gap-1.5">
+              <div>
+                <h3 className="font-black text-slate-800 text-xs sm:text-base">
+                  Children Profiles ({database.kids.length})
+                </h3>
+                <p className="hidden sm:block text-xs text-slate-500 font-bold">
+                  Manage avatars, star banks, streak records, and level progression.
+                </p>
+              </div>
+              <button
+                id="btn-add-kid"
+                onClick={() => {
+                  sound.playTap();
+                  setEditingKid({
+                    avatar: '🦁',
+                    color: '#f59e0b',
+                    stars: 0,
+                  });
+                }}
+                className="px-2.5 py-1 sm:px-4 sm:py-2 rounded-lg sm:rounded-xl bg-indigo-900 hover:bg-indigo-800 text-white font-black text-xs flex items-center gap-1 transition-all shadow-xs active:scale-95 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5 stroke-[3]" />
+                <span>Add Child</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5 sm:gap-3">
+              {database.kids.map((kid) => {
+                const levelInfo = getKidLevelInfo(kid.lifetimeStars);
+                return (
+                  <div
+                    key={kid.id}
+                    className="p-2.5 sm:p-4 rounded-lg sm:rounded-2xl border border-slate-200 bg-white flex flex-col justify-between gap-2 sm:gap-3 hover:border-yellow-400 transition-all shadow-none sm:shadow-2xs"
+                  >
+                    <div className="flex items-start gap-2.5">
+                      <div
+                        className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl flex items-center justify-center text-xl sm:text-2xl shrink-0 shadow-2xs border border-white"
+                        style={{ backgroundColor: `${kid.color}30` }}
+                      >
+                        {kid.avatar || '⭐'}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between">
+                          <h4 className="font-black text-sm sm:text-base text-slate-800 truncate">{kid.name}</h4>
+                          <div className="flex items-center gap-1">
+                            <ActionMenu
+                              id={`menu-kid-${kid.id}`}
+                              label="Menu"
+                              items={[
+                                {
+                                  id: 'edit',
+                                  label: 'Edit Profile',
+                                  icon: <Edit2 className="w-3.5 h-3.5" />,
+                                  onClick: () => setEditingKid(kid),
+                                },
+                                {
+                                  id: 'reset-pin',
+                                  label: 'Reset Security PIN',
+                                  icon: <Lock className="w-3.5 h-3.5 text-indigo-600" />,
+                                  onClick: () => {
+                                    const currentInput = document.getElementById(`kid-pin-input-${kid.id}`);
+                                    if (currentInput) {
+                                      currentInput.focus();
+                                    }
+                                  },
+                                },
+                                {
+                                  id: 'add-stars',
+                                  label: 'Award +5 Stars',
+                                  icon: <Sparkles className="w-3.5 h-3.5 text-amber-500" />,
+                                  variant: 'warning',
+                                  onClick: () => handleAdjustKidStars(kid.id, 5),
+                                },
+                                {
+                                  id: 'deduct-stars',
+                                  label: 'Subtract -5 Stars',
+                                  icon: <Star className="w-3.5 h-3.5" />,
+                                  onClick: () => handleAdjustKidStars(kid.id, -5),
+                                },
+                                {
+                                  id: 'delete',
+                                  label: 'Delete Profile',
+                                  icon: <Trash2 className="w-3.5 h-3.5" />,
+                                  variant: 'danger',
+                                  onClick: () => handleDeleteKid(kid.id),
+                                },
+                              ]}
+                            />
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                          <span className="text-[10px] sm:text-xs font-black px-2 py-0.2 rounded-full bg-indigo-100 text-indigo-800 border border-indigo-200">
+                            {levelInfo.icon} Lvl {levelInfo.level}: {levelInfo.title}
+                          </span>
+                          <span className="text-[10px] sm:text-xs font-black px-2 py-0.2 rounded-full bg-orange-100 text-orange-800 flex items-center gap-0.5 border border-orange-200">
+                            <Flame className="w-3 h-3 text-orange-500 fill-orange-500" />
+                            {kid.streakDays}d streak
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* PIN Protection & Clear Reset Input Field Row */}
+                    <div className="p-2.5 sm:p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-1.5">
+                          <div className="w-7 h-7 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center text-xs shrink-0">
+                            <Lock className="w-3.5 h-3.5" />
+                          </div>
+                          <div>
+                            <div className="text-[9px] sm:text-[10px] font-black uppercase text-slate-400">Child Security PIN</div>
+                            <div className="text-sm font-black font-mono text-slate-800 tracking-wider">
+                              {kid.pin || '1234'}
+                            </div>
+                          </div>
+                        </div>
+
+                        {pinFeedback?.kidId === kid.id && (
+                          <span className={`text-[10px] sm:text-[11px] font-black px-2 py-0.5 rounded-md ${pinFeedback.isError ? 'bg-rose-100 text-rose-700 border border-rose-300' : 'bg-emerald-100 text-emerald-700 border border-emerald-300'}`}>
+                            {pinFeedback.text}
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Clear Reset PIN input field with touch-friendly hit targets */}
+                      <div className="flex items-center gap-2 pt-1 border-t border-slate-200/70">
+                        <input
+                          id={`kid-pin-input-${kid.id}`}
+                          type="text"
+                          inputMode="numeric"
+                          pattern="[0-9]*"
+                          maxLength={4}
+                          value={pinInputs[kid.id] ?? ''}
+                          onChange={(e) => {
+                            const val = e.target.value.replace(/\D/g, '').slice(0, 4);
+                            setPinInputs((prev) => ({ ...prev, [kid.id]: val }));
+                          }}
+                          placeholder="New 4-digit PIN"
+                          className="flex-1 px-3 py-2 text-xs font-mono font-black text-slate-900 bg-white border border-slate-300 rounded-xl focus:outline-indigo-500 min-h-[44px]"
+                        />
+                        <button
+                          type="button"
+                          id={`btn-save-pin-${kid.id}`}
+                          onClick={() => {
+                            const val = (pinInputs[kid.id] ?? '').trim();
+                            if (val.length !== 4) {
+                              setPinFeedback({ kidId: kid.id, text: 'Must be 4 digits', isError: true });
+                              setTimeout(() => setPinFeedback(null), 3000);
+                              return;
+                            }
+                            handleResetKidPin(kid.id, val);
+                            setPinFeedback({ kidId: kid.id, text: `PIN updated to ${val}!` });
+                            setPinInputs((prev) => ({ ...prev, [kid.id]: '' }));
+                            setTimeout(() => setPinFeedback(null), 3500);
+                          }}
+                          className="min-h-[44px] min-w-[44px] px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black shadow-xs cursor-pointer active:scale-95 transition-all flex items-center justify-center shrink-0"
+                        >
+                          Save PIN
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Star Balance & Quick Adjuster */}
+                    <div className="p-2 sm:p-2.5 rounded-lg sm:rounded-xl bg-yellow-50/70 border border-yellow-200 flex items-center justify-between">
+                      <div>
+                        <div className="text-[10px] sm:text-[11px] text-slate-500 font-black uppercase">Current Star Bank</div>
+                        <div className="text-base sm:text-lg font-black text-slate-900 flex items-center gap-1">
+                          <span>⭐</span>
+                          <span>{kid.stars}</span>
+                          <span className="text-[10px] sm:text-xs font-bold text-slate-400 ml-0.5">
+                            ({kid.lifetimeStars} life)
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1">
+                        <button
+                          onClick={() => handleAdjustKidStars(kid.id, -5)}
+                          className="px-2 py-1 rounded-lg bg-white border border-slate-200 text-xs font-black text-slate-700 hover:bg-slate-100 cursor-pointer"
+                          title="Subtract 5 stars"
+                        >
+                          -5
+                        </button>
+                        <button
+                          onClick={() => handleAdjustKidStars(kid.id, 5)}
+                          className="px-2.5 py-1 rounded-lg bg-yellow-400 text-slate-900 text-xs font-black hover:bg-yellow-500 shadow-2xs border border-yellow-300 cursor-pointer"
+                          title="Add 5 stars"
+                        >
+                          +5 ⭐
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 5: SETTINGS & PI HOST GUIDE */}
+      {activeTab === 'settings' && (
+        <div className="space-y-1 sm:space-y-4 animate-fade-in">
+          {/* General App Settings */}
+          <form onSubmit={handleSaveSettings} className="bg-white p-2.5 sm:p-6 rounded-none sm:rounded-2xl border-x-0 border-y sm:border-2 border-indigo-400 shadow-none sm:shadow-2xs space-y-2.5 sm:space-y-4">
+            <div>
+              <h3 className="font-black text-slate-800 text-xs sm:text-base">System & Security Settings</h3>
+              <p className="hidden sm:block text-xs text-slate-500 font-bold">Configure parent passcodes, family title, and reward policies.</p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 sm:gap-4">
+              <div>
+                <label className="block text-[11px] sm:text-xs font-black text-slate-700 uppercase tracking-wider mb-1">
+                  Parent 4-Digit Security PIN:
+                </label>
+                <input
+                  type="password"
+                  maxLength={4}
+                  value={settingsForm.parentPin}
+                  onChange={(e) => setSettingsForm({ ...settingsForm, parentPin: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg sm:rounded-xl border border-slate-200 font-mono text-sm font-black text-slate-800 focus:outline-indigo-500 bg-yellow-50/50"
+                  required
+                />
+                <p className="text-[10px] text-slate-400 font-bold mt-0.5">Required to enter parent portal & exit kiosk mode</p>
+              </div>
+
+              <div>
+                <label className="block text-[11px] sm:text-xs font-black text-slate-700 uppercase tracking-wider mb-1">
+                  Family Hub Name:
+                </label>
+                <input
+                  type="text"
+                  value={settingsForm.familyName}
+                  onChange={(e) => setSettingsForm({ ...settingsForm, familyName: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg sm:rounded-xl border border-slate-200 text-xs sm:text-sm font-black text-slate-800 focus:outline-indigo-500 bg-yellow-50/50"
+                />
+                <p className="text-[10px] text-slate-400 font-bold mt-0.5">Shown in the header across mobile and desktop</p>
+              </div>
+
+              <div>
+                <label className="block text-[11px] sm:text-xs font-black text-slate-700 uppercase tracking-wider mb-1">
+                  ⏱️ Kiosk Return / Idle Timeout:
+                </label>
+                <select
+                  id="select-kiosk-timeout"
+                  value={settingsForm.kioskTimeout || '5m'}
+                  onChange={(e) => setSettingsForm({ ...settingsForm, kioskTimeout: e.target.value as any })}
+                  className="w-full px-3 py-2 rounded-lg sm:rounded-xl border border-slate-200 text-xs sm:text-sm font-black text-slate-800 focus:outline-indigo-500 bg-yellow-50/50 cursor-pointer"
+                >
+                  <option value="off">Off (Never auto-return / no timeout)</option>
+                  <option value="1m">1 Minute</option>
+                  <option value="2m">2 Minutes</option>
+                  <option value="3m">3 Minutes</option>
+                  <option value="5m">5 Minutes (Recommended)</option>
+                  <option value="10m">10 Minutes</option>
+                  <option value="15m">15 Minutes</option>
+                  <option value="30m">30 Minutes</option>
+                </select>
+                <p className="text-[10px] text-slate-400 font-bold mt-0.5">
+                  Set to "Off" to prevent losing progress while adding groceries, planning meals, or viewing missions.
+                </p>
+              </div>
+            </div>
+
+            {/* Kid Access & Restriction Controls */}
+            <div className="p-3 sm:p-4 rounded-xl sm:rounded-2xl bg-amber-50/70 border-2 border-amber-300 space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <h4 className="text-xs sm:text-sm font-black text-amber-950 flex items-center gap-1.5">
+                    <PauseCircle className="w-4 h-4 text-amber-700" />
+                    <span>Kid Access Controls (Pause / Restrict Features)</span>
+                  </h4>
+                  <p className="text-[10px] sm:text-xs text-amber-900/80 font-bold mt-0.5">
+                    Temporarily restrict kids from spending stars or requesting grocery snacks (e.g. during family chores, meal prep, or after grocery orders are placed).
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sound.playTap();
+                      setSettingsForm({
+                        ...settingsForm,
+                        pauseRewardStore: true,
+                        pauseSnackRequests: true,
+                      });
+                    }}
+                    className="px-2.5 py-1 rounded-lg text-[10px] font-black bg-amber-200 hover:bg-amber-300 text-amber-950 border border-amber-400 cursor-pointer"
+                  >
+                    ⏸️ Pause Both
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sound.playTap();
+                      setSettingsForm({
+                        ...settingsForm,
+                        pauseRewardStore: false,
+                        pauseSnackRequests: false,
+                      });
+                    }}
+                    className="px-2.5 py-1 rounded-lg text-[10px] font-black bg-emerald-100 hover:bg-emerald-200 text-emerald-900 border border-emerald-300 cursor-pointer"
+                  >
+                    ▶️ Enable Both
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                {/* Reward Store Pause Control */}
+                <div className={`p-3 rounded-xl border-2 transition-all ${
+                  settingsForm.pauseRewardStore
+                    ? 'bg-amber-100/70 border-amber-400 shadow-2xs'
+                    : 'bg-white border-slate-200'
+                }`}>
+                  <div className="flex items-center justify-between">
+                    <label className="flex items-center gap-2 font-black text-xs text-slate-900 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={!!settingsForm.pauseRewardStore}
+                        onChange={(e) =>
+                          setSettingsForm({
+                            ...settingsForm,
+                            pauseRewardStore: e.target.checked,
+                          })
+                        }
+                        className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                      />
+                      <span>🎁 Pause Star Reward Store</span>
+                    </label>
+                    <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
+                      settingsForm.pauseRewardStore
+                        ? 'bg-amber-300 text-amber-950'
+                        : 'bg-emerald-100 text-emerald-800'
+                    }`}>
+                      {settingsForm.pauseRewardStore ? 'Paused' : 'Active'}
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-slate-500 font-bold mt-1">
+                    Prevents kids from claiming prizes from the store. Their earned stars remain safe.
+                  </p>
+
+                  {settingsForm.pauseRewardStore && (
+                    <div className="mt-2.5 space-y-1.5 animate-fade-in">
+                      <label className="block text-[10px] font-black text-amber-950 uppercase tracking-wider">
+                        Explanation message for kids (Optional):
+                      </label>
+                      <input
+                        type="text"
+                        value={settingsForm.pauseRewardStoreReason || ''}
+                        onChange={(e) =>
+                          setSettingsForm({
+                            ...settingsForm,
+                            pauseRewardStoreReason: e.target.value,
+                          })
+                        }
+                        placeholder="e.g. Finish daily chores first, then store will reopen!"
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-amber-300 text-xs font-bold bg-white text-slate-800 focus:outline-indigo-500"
+                      />
+                      <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+                        {[
+                          'Chores first! Reopening soon',
+                          'Store taking a short break',
+                          'Weekend claim time only',
+                        ].map((chip) => (
+                          <button
+                            key={chip}
+                            type="button"
+                            onClick={() =>
+                              setSettingsForm({
+                                ...settingsForm,
+                                pauseRewardStoreReason: chip,
+                              })
+                            }
+                            className="px-2 py-0.5 rounded-md text-[9px] font-bold bg-white text-amber-900 border border-amber-200 hover:bg-amber-100 whitespace-nowrap cursor-pointer"
+                          >
+                            + {chip}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Kids Snack Request Pause Control */}
+                <div className={`p-3 rounded-xl border-2 transition-all ${
+                  settingsForm.pauseSnackRequests
+                    ? 'bg-amber-100/70 border-amber-400 shadow-2xs'
+                    : 'bg-white border-slate-200'
+                }`}>
+                  <div className="flex items-center justify-between">
+                    <label className="flex items-center gap-2 font-black text-xs text-slate-900 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={!!settingsForm.pauseSnackRequests}
+                        onChange={(e) =>
+                          setSettingsForm({
+                            ...settingsForm,
+                            pauseSnackRequests: e.target.checked,
+                          })
+                        }
+                        className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                      />
+                      <span>🍪 Pause Kids Snack Requests</span>
+                    </label>
+                    <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
+                      settingsForm.pauseSnackRequests
+                        ? 'bg-amber-300 text-amber-950'
+                        : 'bg-emerald-100 text-emerald-800'
+                    }`}>
+                      {settingsForm.pauseSnackRequests ? 'Paused' : 'Active'}
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-slate-500 font-bold mt-1">
+                    Prevents kids from submitting new grocery or snack requests using stars.
+                  </p>
+
+                  {settingsForm.pauseSnackRequests && (
+                    <div className="mt-2.5 space-y-1.5 animate-fade-in">
+                      <label className="block text-[10px] font-black text-amber-950 uppercase tracking-wider">
+                        Explanation message for kids (Optional):
+                      </label>
+                      <input
+                        type="text"
+                        value={settingsForm.pauseSnackRequestsReason || ''}
+                        onChange={(e) =>
+                          setSettingsForm({
+                            ...settingsForm,
+                            pauseSnackRequestsReason: e.target.value,
+                          })
+                        }
+                        placeholder="e.g. This week's grocery order has already been submitted!"
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-amber-300 text-xs font-bold bg-white text-slate-800 focus:outline-indigo-500"
+                      />
+                      <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+                        {[
+                          "This week's grocery order is placed!",
+                          'Pantry is currently full!',
+                          'Snack requests open again on Friday',
+                        ].map((chip) => (
+                          <button
+                            key={chip}
+                            type="button"
+                            onClick={() =>
+                              setSettingsForm({
+                                ...settingsForm,
+                                pauseSnackRequestsReason: chip,
+                              })
+                            }
+                            className="px-2 py-0.5 rounded-md text-[9px] font-bold bg-white text-amber-900 border border-amber-200 hover:bg-amber-100 whitespace-nowrap cursor-pointer"
+                          >
+                            + {chip}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+              {settingsSaved ? (
+                <span className="text-[11px] sm:text-xs font-black text-emerald-600 flex items-center gap-1">
+                  <Check className="w-3.5 h-3.5 stroke-[3]" /> Saved!
+                </span>
+              ) : (
+                <span />
+              )}
+              <button
+                type="submit"
+                id="btn-save-settings"
+                className="px-4 py-2 sm:px-5 sm:py-2.5 rounded-lg sm:rounded-xl bg-indigo-900 hover:bg-indigo-800 text-white font-black text-xs sm:text-sm shadow-xs transition-all active:scale-95 cursor-pointer"
+              >
+                Save Settings
+              </button>
+            </div>
+          </form>
+
+          {/* Weekly Family Teamwork Goal Management Card */}
+          <div className="bg-gradient-to-r from-amber-50 to-yellow-50 p-2.5 sm:p-5 rounded-none sm:rounded-2xl border-x-0 border-y sm:border-2 border-amber-400 shadow-none sm:shadow-2xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 sm:gap-4">
+            <div>
+              <h4 className="font-black text-amber-950 text-xs sm:text-base flex items-center gap-1.5">
+                🏆 Weekly Family Teamwork Goal & Options
+              </h4>
+              <p className="text-[11px] sm:text-xs text-amber-900 font-bold mt-0.5 max-w-xl">
+                Choose or create custom family rewards, adjust target chores, or add custom presets.
+              </p>
+              <div className="mt-1.5 flex items-center gap-1.5 text-[11px] sm:text-xs font-black text-slate-700 flex-wrap">
+                <span className="bg-amber-200 text-amber-950 px-2 py-0.2 rounded-full border border-amber-300">
+                  {database.familyGoal?.title || 'Pizza & Movie Night'}
+                </span>
+                <span className="text-pink-600 font-extrabold">
+                  🎁 {database.familyGoal?.reward || 'Family Movie & Pizza Night'}
+                </span>
+                <span className="text-slate-500">
+                  🎯 {database.familyGoal?.targetChores || 30} chores
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              id="btn-manage-family-goal-settings"
+              onClick={() => {
+                sound.playTap();
+                setIsGoalModalOpen(true);
+              }}
+              className="min-h-[44px] px-3.5 py-2 sm:px-4 sm:py-2.5 rounded-lg sm:rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-black text-xs shrink-0 shadow-xs active:scale-95 cursor-pointer border border-amber-400"
+            >
+              Configure Goal & Presets ⚙️
+            </button>
+          </div>
+
+          {/* Snack & Treat Star Pricing Configuration (Settings Tab) */}
+          <div className="bg-white p-2.5 sm:p-5 rounded-none sm:rounded-2xl border-x-0 border-y sm:border-2 border-purple-400 shadow-none sm:shadow-2xs space-y-3">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <div>
+                <h3 className="font-black text-slate-800 text-xs sm:text-base flex items-center gap-1.5">
+                  <Star className="w-4 h-4 text-amber-500 fill-amber-400" />
+                  Snack & Treat Star Pricing Configuration
+                </h3>
+                <p className="text-[11px] sm:text-xs text-slate-500 font-bold">
+                  Configure the default stars required for kids to acquire snacks and treats. If the default cost doesn't reflect what you desire, adjust them here!
+                </p>
+              </div>
+              {snackTiersSaved && (
+                <span className="text-xs font-black text-emerald-600 flex items-center gap-1 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-300">
+                  <Check className="w-3.5 h-3.5 stroke-[3]" /> Saved Star Pricing!
+                </span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+              <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200">
+                <div className="text-xs font-black text-emerald-900 flex items-center gap-1">
+                  <span>🥦</span>
+                  <span>Healthy Staple Tier</span>
+                </div>
+                <div className="text-[10px] text-emerald-700 font-semibold mb-2">Strawberries, carrots, cheese</div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={snackTiersForm.staple}
+                    onChange={(e) => setSnackTiersForm(prev => ({ ...prev, staple: Math.max(0, parseInt(e.target.value) || 0) }))}
+                    className="w-full px-3 py-2 text-center font-black text-sm rounded-xl border border-emerald-300 bg-white focus:outline-emerald-500 min-h-[44px]"
+                  />
+                  <span className="text-xs font-black text-amber-600">⭐</span>
+                </div>
+              </div>
+
+              <div className="p-3 rounded-xl bg-sky-50/70 border border-sky-200">
+                <div className="text-xs font-black text-sky-900 flex items-center gap-1">
+                  <span>🥨</span>
+                  <span>Everyday Munchies Tier</span>
+                </div>
+                <div className="text-[10px] text-sky-700 font-semibold mb-2">Crackers, bars, trail mix</div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={snackTiersForm.common}
+                    onChange={(e) => setSnackTiersForm(prev => ({ ...prev, common: Math.max(0, parseInt(e.target.value) || 0) }))}
+                    className="w-full px-3 py-2 text-center font-black text-sm rounded-xl border border-sky-300 bg-white focus:outline-sky-500 min-h-[44px]"
+                  />
+                  <span className="text-xs font-black text-amber-600">⭐</span>
+                </div>
+              </div>
+
+              <div className="p-3 rounded-xl bg-purple-50/70 border border-purple-200">
+                <div className="text-xs font-black text-purple-900 flex items-center gap-1">
+                  <span>🍦</span>
+                  <span>Sweet Treat Tier</span>
+                </div>
+                <div className="text-[10px] text-purple-700 font-semibold mb-2">Ice cream, cookies, gummies</div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={snackTiersForm.treat}
+                    onChange={(e) => setSnackTiersForm(prev => ({ ...prev, treat: Math.max(0, parseInt(e.target.value) || 0) }))}
+                    className="w-full px-3 py-2 text-center font-black text-sm rounded-xl border border-purple-300 bg-white focus:outline-purple-500 min-h-[44px]"
+                  />
+                  <span className="text-xs font-black text-amber-600">⭐</span>
+                </div>
+              </div>
+
+              <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200">
+                <div className="text-xs font-black text-amber-900 flex items-center gap-1">
+                  <span>🧋</span>
+                  <span>Luxury Treat Tier</span>
+                </div>
+                <div className="text-[10px] text-amber-700 font-semibold mb-2">Boba tea, fancy shakes, outings</div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={snackTiersForm.luxury}
+                    onChange={(e) => setSnackTiersForm(prev => ({ ...prev, luxury: Math.max(0, parseInt(e.target.value) || 0) }))}
+                    className="w-full px-3 py-2 text-center font-black text-sm rounded-xl border border-amber-300 bg-white focus:outline-amber-500 min-h-[44px]"
+                  />
+                  <span className="text-xs font-black text-amber-600">⭐</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                id="btn-save-snack-star-tiers"
+                onClick={handleSaveSnackTiers}
+                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-black text-xs sm:text-sm flex items-center gap-1.5 shadow-xs active:scale-95 cursor-pointer transition-all"
+              >
+                <Star className="w-4 h-4 fill-amber-300 text-amber-300" />
+                <span>Save Snack Star Pricing ⭐</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Backup & Restore Section */}
+          <div className="bg-white p-2.5 sm:p-5 rounded-none sm:rounded-2xl border-x-0 border-y sm:border-2 border-yellow-400 shadow-none sm:shadow-2xs space-y-2 sm:space-y-3">
+            <div>
+              <h3 className="font-black text-slate-800 text-xs sm:text-base flex items-center gap-1.5">
+                <Download className="w-4 h-4 text-indigo-600" />
+                Data Backup & Migration (JSON)
+              </h3>
+              <p className="hidden sm:block text-xs text-slate-500 font-bold">
+                Keep offline JSON backups of your chores, reward store, logs, and kid balances.
+              </p>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2 pt-1">
+              <button
+                type="button"
+                id="btn-export-backup"
+                onClick={handleExportJSON}
+                className="flex-1 py-2 px-3 sm:py-2.5 sm:px-4 rounded-lg sm:rounded-xl bg-yellow-100 hover:bg-yellow-200 border border-yellow-300 text-slate-900 font-black text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 stroke-[3]" />
+                <span>Export Backup (.json)</span>
+              </button>
+
+              <label className="flex-1 py-2 px-3 sm:py-2.5 sm:px-4 rounded-lg sm:rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-800 font-black text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer">
+                <Upload className="w-3.5 h-3.5 stroke-[3]" />
+                <span>Import Backup (.json)</span>
+                <input
+                  type="file"
+                  accept=".json"
+                  onChange={handleImportJSON}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
+            {importSuccess && (
+              <div className="p-2 sm:p-2.5 rounded-lg bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-black flex items-center gap-1.5">
+                <Check className="w-3.5 h-3.5 stroke-[3]" />
+                <span>Database restored successfully from backup!</span>
+              </div>
+            )}
+
+            {importError && (
+              <div className="p-2 sm:p-2.5 rounded-lg bg-rose-50 border border-rose-300 text-rose-800 text-xs font-black flex items-center gap-1.5">
+                <AlertTriangle className="w-3.5 h-3.5" />
+                <span>{importError}</span>
+              </div>
+            )}
+          </div>
+
+          {/* Kid-Coin Integration Card */}
+          <div className="bg-amber-50 border-x-0 border-y sm:border-2 border-amber-400 p-2.5 sm:p-5 rounded-none sm:rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 sm:gap-4">
+            <div>
+              <div className="flex items-center gap-2">
+                <h4 className="font-black text-amber-950 text-xs sm:text-base flex items-center gap-1.5">
+                  🪙 Kid-Coin Savings Vault Integration
+                </h4>
+                <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
+                  Live API Ready
+                </span>
+              </div>
+              <p className="text-[11px] sm:text-xs text-amber-900 font-bold mt-0.5 max-w-xl">
+                Bridge Chore Quest with AstroLee93/Kid-Coin. Configure star-to-dollar exchange rates, export instant JSON sync payloads, or configure unified Portainer Docker deployment.
+              </p>
+              <div className="mt-1 flex items-center gap-2 text-[10px] text-amber-800 font-mono">
+                <span className="bg-white/80 px-2 py-0.5 rounded border border-amber-200 font-bold">
+                  {database.settings?.kidCoinPointRatio ? `${Math.round(1 / database.settings.kidCoinPointRatio)} Stars = $1.00 Cash` : '10 Stars = $1.00 Cash'}
+                </span>
+                <span className="hidden sm:inline font-medium">• Endpoint: /api/chores (CORS Enabled)</span>
+              </div>
+            </div>
+            <button
+              type="button"
+              id="btn-open-kidcoin-modal"
+              onClick={() => {
+                sound.playTap();
+                setIsKidCoinModalOpen(true);
+              }}
+              className="px-3.5 py-1.5 sm:px-4 sm:py-2 rounded-lg sm:rounded-xl bg-amber-500 hover:bg-amber-600 text-amber-950 font-black text-xs shrink-0 shadow-xs active:scale-95 cursor-pointer border border-amber-400 flex items-center gap-1.5"
+            >
+              <Coins className="w-3.5 h-3.5" />
+              <span>Configure KidCoin 🪙</span>
+            </button>
+          </div>
+
+          {/* Raspberry Pi Hosting Help Card */}
+          <div className="bg-orange-50 border-x-0 border-y sm:border-2 border-orange-400 p-2.5 sm:p-5 rounded-none sm:rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 sm:gap-4">
+            <div>
+              <h4 className="font-black text-orange-950 text-xs sm:text-base flex items-center gap-1.5">
+                🍓 Raspberry Pi Local Hosting Guide
+              </h4>
+              <p className="text-[11px] sm:text-xs text-orange-900 font-bold mt-0.5">
+                View instructions for setting up 24/7 background running, home network Wi-Fi shortcuts, and mobile PWA install.
+              </p>
+            </div>
+            <button
+              onClick={() => {
+                sound.playTap();
+                onOpenPiGuide();
+              }}
+              className="px-3.5 py-1.5 sm:px-4 sm:py-2 rounded-lg sm:rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-black text-xs shrink-0 shadow-xs active:scale-95 cursor-pointer"
+            >
+              Open Pi Guide
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* --- MODALS --- */}
+
+      {/* Chore Edit Modal */}
+      {editingChore && (
+        <div className="fixed inset-0 z-60 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-fade-in">
+          <div className="bg-yellow-50 rounded-2xl sm:rounded-3xl p-3.5 sm:p-6 max-w-lg w-full shadow-2xl border-2 sm:border-4 border-yellow-300 max-h-[92vh] overflow-y-auto">
+            <h3 className="font-black text-base sm:text-xl text-slate-800 mb-2.5 sm:mb-4 italic">
+              {editingChore.id ? 'Edit Chore Task' : 'Create New Chore Mission'}
+            </h3>
+
+            <div className="space-y-2.5 sm:space-y-4 text-sm">
+              <div>
+                <label className="block text-[11px] sm:text-xs font-black text-slate-700 uppercase mb-0.5">
+                  Chore Title:
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. Empty Dishwasher & Put Away Cups"
+                  value={editingChore.title || ''}
+                  onChange={(e) => setEditingChore({ ...editingChore, title: e.target.value })}
+                  className="w-full px-3 py-2 sm:px-4 sm:py-2.5 rounded-xl sm:rounded-2xl border border-slate-200 bg-white focus:outline-indigo-500 font-black text-xs sm:text-sm text-slate-800"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 sm:gap-3">
+                <div>
+                  <label className="block text-[11px] sm:text-xs font-black text-slate-700 uppercase mb-0.5">
+                    Category:
+                  </label>
+                  <select
+                    value={editingChore.categoryId || database.categories[0]?.id}
+                    onChange={(e) => setEditingChore({ ...editingChore, categoryId: e.target.value })}
+                    className="w-full px-2.5 py-2 sm:px-3 sm:py-2.5 rounded-xl sm:rounded-2xl border border-slate-200 bg-white text-xs font-black text-slate-800"
+                  >
+                    {database.categories.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                  {(() => {
+                    const selCat = database.categories.find(
+                      (c) => c.id === (editingChore.categoryId || database.categories[0]?.id)
+                    );
+                    if (selCat?.timeWindow?.enabled) {
+                      return (
+                        <div className="mt-1 text-[10px] font-bold text-amber-900 bg-amber-100/70 border border-amber-300 px-2 py-0.5 rounded-lg flex items-center gap-1">
+                          <Clock className="w-3 h-3 text-amber-600 shrink-0" />
+                          <span>Window: {formatTime12Hour(selCat.timeWindow.startTime)} – {formatTime12Hour(selCat.timeWindow.endTime)}</span>
+                        </div>
+                      );
+                    }
+                    return (
+                      <div className="mt-1 text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-lg flex items-center gap-1">
+                        <Clock className="w-3 h-3 text-slate-400 shrink-0" />
+                        <span>Anytime check-off</span>
+                      </div>
+                    );
+                  })()}
+                </div>
+
+                <div>
+                  <label className="block text-[11px] sm:text-xs font-black text-slate-700 uppercase mb-0.5">
+                    Chore Icon (Emoji):
+                  </label>
+                  <EmojiPicker
+                    value={editingChore.icon || '⭐'}
+                    onChange={(emoji) => setEditingChore({ ...editingChore, icon: emoji })}
+                    title="Choose Chore Icon"
+                    categoryFilter="chores"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5 sm:gap-3">
+                <div>
+                  <label className="block text-[10px] sm:text-xs font-black text-slate-700 uppercase mb-0.5">
+                    Star Reward:
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={editingChore.stars || 3}
+                    onChange={(e) => setEditingChore({ ...editingChore, stars: Number(e.target.value) })}
+                    className="w-full px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl sm:rounded-2xl border border-slate-200 bg-white font-black text-xs sm:text-sm text-slate-900"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] sm:text-xs font-black text-slate-700 uppercase mb-0.5">
+                    Frequency:
+                  </label>
+                  <select
+                    value={editingChore.frequency || 'daily'}
+                    onChange={(e) => setEditingChore({ ...editingChore, frequency: e.target.value as FrequencyType })}
+                    className="w-full px-1.5 py-1.5 sm:px-2 sm:py-2 rounded-xl sm:rounded-2xl border border-slate-200 bg-white text-[11px] sm:text-xs font-black text-slate-800"
+                  >
+                    <option value="daily">Daily</option>
+                    <option value="weekdays">Weekdays</option>
+                    <option value="weekends">Weekends</option>
+                    <option value="as_needed">As Needed</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] sm:text-xs font-black text-slate-700 uppercase mb-0.5">
+                    Time of Day:
+                  </label>
+                  <select
+                    value={editingChore.timeOfDay || 'anytime'}
+                    onChange={(e) => setEditingChore({ ...editingChore, timeOfDay: e.target.value as TimeOfDay })}
+                    className="w-full px-1.5 py-1.5 sm:px-2 sm:py-2 rounded-xl sm:rounded-2xl border border-slate-200 bg-white text-[11px] sm:text-xs font-black text-slate-800"
+                  >
+                    <option value="morning">Morning</option>
+                    <option value="afternoon">Afternoon</option>
+                    <option value="evening">Bedtime</option>
+                    <option value="anytime">Anytime</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] sm:text-xs font-black text-slate-700 uppercase mb-0.5">
+                  Assign To Kids:
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setEditingChore({ ...editingChore, assignedKidIds: ['all'] })}
+                    className={`px-2.5 py-1 sm:px-3.5 sm:py-1.5 rounded-lg sm:rounded-xl text-xs font-black border cursor-pointer ${
+                      editingChore.assignedKidIds?.includes('all')
+                        ? 'bg-indigo-900 text-white border-indigo-900 shadow-xs'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    All Kids
+                  </button>
+                  {database.kids.map((kid) => {
+                    const isAssigned =
+                      !editingChore.assignedKidIds?.includes('all') &&
+                      editingChore.assignedKidIds?.includes(kid.id);
+                    return (
+                      <button
+                        type="button"
+                        key={kid.id}
+                        onClick={() => {
+                          let cur = editingChore.assignedKidIds || [];
+                          if (cur.includes('all')) cur = [];
+                          const next = cur.includes(kid.id)
+                            ? cur.filter((id) => id !== kid.id)
+                            : [...cur, kid.id];
+                          setEditingChore({
+                            ...editingChore,
+                            assignedKidIds: next.length === 0 ? ['all'] : next,
+                          });
+                        }}
+                        className={`px-2.5 py-1 sm:px-3.5 sm:py-1.5 rounded-lg sm:rounded-xl text-xs font-black border flex items-center gap-1 cursor-pointer ${
+                          isAssigned
+                            ? 'bg-indigo-900 text-white border-indigo-900 shadow-xs'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        <span>{kid.avatar}</span>
+                        <span>{kid.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] sm:text-xs font-black text-slate-700 uppercase mb-0.5">
+                  Helpful Description / Instructions:
+                </label>
+                <textarea
+                  rows={2}
+                  value={editingChore.description || ''}
+                  onChange={(e) => setEditingChore({ ...editingChore, description: e.target.value })}
+                  placeholder="e.g. Rinse plates, scrape food, and place utensils in the cutlery basket."
+                  className="w-full px-3 py-2 rounded-xl sm:rounded-2xl border border-slate-200 bg-white text-xs font-bold text-slate-800 focus:outline-indigo-500 resize-none"
+                />
+              </div>
+
+              {/* Subtask Checklists */}
+              <div>
+                <label className="block text-[11px] sm:text-xs font-black text-slate-700 uppercase mb-0.5">
+                  Step-by-Step Checklist (One step per line):
+                </label>
+                <textarea
+                  rows={2}
+                  value={editingChore.subtasks ? editingChore.subtasks.join('\n') : ''}
+                  onChange={(e) => {
+                    const lines = e.target.value.split('\n');
+                    setEditingChore({
+                      ...editingChore,
+                      subtasks: lines.filter((l) => l.trim().length > 0),
+                    });
+                  }}
+                  placeholder="1. Pick up stuffed animals&#10;2. Fold clean blankets&#10;3. Put dirty clothes in the laundry hamper"
+                  className="w-full px-3 py-2 rounded-xl sm:rounded-2xl border border-slate-200 bg-white text-xs font-bold text-slate-800 focus:outline-indigo-500 resize-none"
+                />
+              </div>
+
+              {/* Focus Timer & Bounty Extras */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-0.5">
+                <div className="p-2 sm:p-2.5 bg-white rounded-xl border border-slate-200">
+                  <label className="block text-[10px] sm:text-xs font-black text-slate-700 uppercase mb-0.5">
+                    ⏱️ Focus Timer (Minutes)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={120}
+                    value={editingChore.timerMinutes || ''}
+                    onChange={(e) =>
+                      setEditingChore({
+                        ...editingChore,
+                        timerMinutes: e.target.value ? Number(e.target.value) : undefined,
+                      })
+                    }
+                    placeholder="e.g. 5 or 10 min"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-black text-slate-900 bg-slate-50"
+                  />
+                  <span className="text-[9px] sm:text-[10px] text-slate-400 font-bold block mt-0.5">
+                    Shows countdown & speed bonus
+                  </span>
+                </div>
+
+                <div className="p-2 sm:p-2.5 bg-white rounded-xl border border-slate-200 flex flex-col justify-between">
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={!!editingChore.isBounty}
+                      onChange={(e) =>
+                        setEditingChore({
+                          ...editingChore,
+                          isBounty: e.target.checked,
+                          bountyBonusStars: e.target.checked ? (editingChore.bountyBonusStars || 5) : 0,
+                        })
+                      }
+                      className="w-4 h-4 rounded text-amber-500 focus:ring-amber-400"
+                    />
+                    <span className="text-xs font-black text-amber-950 flex items-center gap-1 font-serif">
+                      <span>🤠</span>
+                      <span>Bounty Board (Wanted Notice)</span>
+                    </span>
+                  </label>
+                  {editingChore.isBounty && (
+                    <div className="mt-1">
+                      <label className="text-[9px] font-black uppercase text-amber-800 block mb-0.5">
+                        Bounty Bonus Stars (+⭐):
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={50}
+                        value={editingChore.bountyBonusStars || 5}
+                        onChange={(e) =>
+                          setEditingChore({
+                            ...editingChore,
+                            bountyBonusStars: Number(e.target.value),
+                          })
+                        }
+                        className="w-full px-2 py-1 rounded-lg border border-amber-300 text-xs font-black text-slate-900 bg-amber-50"
+                      />
+                    </div>
+                  )}
+                  <span className="text-[9px] sm:text-[10px] text-amber-700/80 font-bold block mt-0.5">
+                    Appears as a Wanted Poster on the Kiosk Bounty Board!
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex gap-2 sm:gap-3 mt-4 sm:mt-6">
+              <button
+                type="button"
+                onClick={() => setEditingChore(null)}
+                className="flex-1 py-2 sm:py-2.5 rounded-xl border border-slate-200 bg-white font-black text-xs text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSaveChore(editingChore)}
+                className="flex-1 py-2 sm:py-2.5 rounded-xl bg-indigo-900 hover:bg-indigo-800 text-white font-black text-xs shadow-xs active:scale-95 cursor-pointer"
+              >
+                Save Chore
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Category Edit Modal */}
+      {editingCategory && (
+        <div className="fixed inset-0 z-60 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-fade-in">
+          <div className="bg-yellow-50 rounded-2xl sm:rounded-3xl p-3.5 sm:p-6 max-w-md w-full shadow-2xl border-2 sm:border-4 border-yellow-300">
+            <h3 className="font-black text-base sm:text-xl text-slate-800 mb-3 italic">
+              {editingCategory.id ? 'Edit Category' : 'New Category'}
+            </h3>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-[11px] sm:text-xs font-black text-slate-700 uppercase mb-1">
+                  Category Name:
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. Garden & Yard"
+                  value={editingCategory.name || ''}
+                  onChange={(e) => setEditingCategory({ ...editingCategory, name: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-black text-xs sm:text-sm text-slate-800 focus:outline-indigo-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] sm:text-xs font-black text-slate-700 uppercase mb-1">
+                  Accent Color:
+                </label>
+                <div className="flex gap-2">
+                  {['#f59e0b', '#ec4899', '#3b82f6', '#10b981', '#8b5cf6', '#6366f1', '#f43f5e'].map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => setEditingCategory({ ...editingCategory, color: c })}
+                      className={`w-8 h-8 rounded-full border-2 transition-transform cursor-pointer ${
+                        editingCategory.color === c ? 'scale-110 border-slate-900 ring-2 ring-yellow-400 shadow-xs' : 'border-white'
+                      }`}
+                      style={{ backgroundColor: c }}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              {/* Time Window Configuration Section */}
+              <div className="pt-3 border-t border-yellow-200">
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <div className="flex items-center gap-1.5">
+                    <Clock className="w-4 h-4 text-indigo-700" />
+                    <label className="text-[11px] sm:text-xs font-black text-slate-800 uppercase">
+                      Check-Off Time Frame
+                    </label>
+                  </div>
+                  <label className="relative inline-flex items-center cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={!!editingCategory.timeWindow?.enabled}
+                      onChange={(e) => {
+                        const enabled = e.target.checked;
+                        setEditingCategory({
+                          ...editingCategory,
+                          timeWindow: {
+                            enabled,
+                            startTime: editingCategory.timeWindow?.startTime || '06:00',
+                            endTime: editingCategory.timeWindow?.endTime || '11:00',
+                          },
+                        });
+                      }}
+                      className="sr-only peer"
+                    />
+                    <div className="w-9 h-5 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-indigo-900"></div>
+                  </label>
+                </div>
+
+                <p className="text-[10px] text-slate-500 font-bold mb-2">
+                  Restrict when kids can check off chores in this category. Outside these hours, completion is locked.
+                </p>
+
+                {editingCategory.timeWindow?.enabled ? (
+                  <div className="p-2.5 rounded-xl bg-white border border-yellow-300 space-y-2.5">
+                    {/* Presets */}
+                    <div>
+                      <span className="text-[9px] font-black uppercase text-slate-400 block mb-1">
+                        Quick Presets:
+                      </span>
+                      <div className="grid grid-cols-2 gap-1 text-[10px] font-black">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditingCategory({
+                              ...editingCategory,
+                              timeWindow: { enabled: true, startTime: '06:00', endTime: '11:00' },
+                            })
+                          }
+                          className="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 transition-colors text-left cursor-pointer"
+                        >
+                          🌅 Morning (6am–11am)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditingCategory({
+                              ...editingCategory,
+                              timeWindow: { enabled: true, startTime: '12:00', endTime: '19:00' },
+                            })
+                          }
+                          className="px-2 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 transition-colors text-left cursor-pointer"
+                        >
+                          ☀️ Afternoon (12pm–7pm)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditingCategory({
+                              ...editingCategory,
+                              timeWindow: { enabled: true, startTime: '18:00', endTime: '21:30' },
+                            })
+                          }
+                          className="px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200 transition-colors text-left cursor-pointer"
+                        >
+                          🌙 Evening (6pm–9:30pm)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditingCategory({
+                              ...editingCategory,
+                              timeWindow: { enabled: true, startTime: '15:00', endTime: '18:00' },
+                            })
+                          }
+                          className="px-2 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-900 border border-purple-200 transition-colors text-left cursor-pointer"
+                        >
+                          🏫 After School (3pm–6pm)
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Time Pickers */}
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="text-[10px] font-black text-slate-700 block mb-0.5">
+                          Start Time (Opens):
+                        </label>
+                        <input
+                          type="time"
+                          value={editingCategory.timeWindow?.startTime || '06:00'}
+                          onChange={(e) =>
+                            setEditingCategory({
+                              ...editingCategory,
+                              timeWindow: {
+                                enabled: true,
+                                startTime: e.target.value,
+                                endTime: editingCategory.timeWindow?.endTime || '11:00',
+                              },
+                            })
+                          }
+                          className="w-full px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-black bg-slate-50 text-slate-800"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-black text-slate-700 block mb-0.5">
+                          End Time (Closes):
+                        </label>
+                        <input
+                          type="time"
+                          value={editingCategory.timeWindow?.endTime || '11:00'}
+                          onChange={(e) =>
+                            setEditingCategory({
+                              ...editingCategory,
+                              timeWindow: {
+                                enabled: true,
+                                startTime: editingCategory.timeWindow?.startTime || '06:00',
+                                endTime: e.target.value,
+                              },
+                            })
+                          }
+                          className="w-full px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-black bg-slate-50 text-slate-800"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="text-[11px] font-black text-indigo-900 bg-indigo-50 border border-indigo-200 p-2 rounded-lg flex items-center justify-between">
+                      <span>Window: {formatTime12Hour(editingCategory.timeWindow?.startTime || '06:00')} – {formatTime12Hour(editingCategory.timeWindow?.endTime || '11:00')}</span>
+                      <span className="text-[10px] text-slate-500 font-bold">Daily recurring</span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="p-2.5 rounded-xl bg-slate-100 text-[11px] text-slate-500 font-bold flex items-center gap-1.5">
+                    <CheckCircle className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span>Anytime check-off: Kids can mark chores completed at any hour of the day.</span>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="flex gap-2 sm:gap-3 mt-5">
+              <button
+                type="button"
+                onClick={() => setEditingCategory(null)}
+                className="flex-1 py-2 sm:py-2.5 rounded-xl border border-slate-200 bg-white font-black text-xs text-slate-700 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSaveCategory(editingCategory)}
+                className="flex-1 py-2 sm:py-2.5 rounded-xl bg-indigo-900 hover:bg-indigo-800 text-white font-black text-xs shadow-xs active:scale-95 cursor-pointer"
+              >
+                Save Category
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Reward Edit Modal */}
+      {editingReward && (
+        <div className="fixed inset-0 z-60 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-fade-in">
+          <div className="bg-yellow-50 rounded-2xl sm:rounded-3xl p-3.5 sm:p-6 max-w-md w-full shadow-2xl border-2 sm:border-4 border-yellow-300">
+            <h3 className="font-black text-base sm:text-xl text-slate-800 mb-3 italic">
+              {editingReward.id ? 'Edit Reward Item' : 'New Reward Item'}
+            </h3>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-[11px] sm:text-xs font-black text-slate-700 uppercase mb-1">
+                  Reward Title:
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. 45 Mins Roblox or Fortnite"
+                  value={editingReward.title || ''}
+                  onChange={(e) => setEditingReward({ ...editingReward, title: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-black text-xs sm:text-sm text-slate-800 focus:outline-indigo-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 sm:gap-3">
+                <div>
+                  <label className="block text-[11px] sm:text-xs font-black text-slate-700 uppercase mb-1">
+                    Star Cost:
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={editingReward.starCost || 20}
+                    onChange={(e) => setEditingReward({ ...editingReward, starCost: Number(e.target.value) })}
+                    className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white font-black text-xs sm:text-sm text-slate-900"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] sm:text-xs font-black text-slate-700 uppercase mb-1">
+                    Reward Icon (Emoji):
+                  </label>
+                  <EmojiPicker
+                    value={editingReward.icon || '🎁'}
+                    onChange={(emoji) => setEditingReward({ ...editingReward, icon: emoji })}
+                    title="Choose Reward Icon"
+                    categoryFilter="rewards"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] sm:text-xs font-black text-slate-700 uppercase mb-1">
+                  Description:
+                </label>
+                <textarea
+                  rows={2}
+                  value={editingReward.description || ''}
+                  onChange={(e) => setEditingReward({ ...editingReward, description: e.target.value })}
+                  placeholder="How does this reward work?"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-800 resize-none focus:outline-indigo-500"
+                />
+              </div>
+            </div>
+
+            <div className="flex gap-2 sm:gap-3 mt-5">
+              <button
+                type="button"
+                onClick={() => setEditingReward(null)}
+                className="flex-1 py-2 sm:py-2.5 rounded-xl border border-slate-200 bg-white font-black text-xs text-slate-700 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSaveReward(editingReward)}
+                className="flex-1 py-2 sm:py-2.5 rounded-xl bg-indigo-900 hover:bg-indigo-800 text-white font-black text-xs shadow-xs active:scale-95 cursor-pointer"
+              >
+                Save Reward
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Kid Edit Modal */}
+      {editingKid && (
+        <div className="fixed inset-0 z-60 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-fade-in">
+          <div className="bg-yellow-50 rounded-2xl sm:rounded-3xl p-3.5 sm:p-6 max-w-md w-full shadow-2xl border-2 sm:border-4 border-yellow-300">
+            <h3 className="font-black text-base sm:text-xl text-slate-800 mb-3 italic">
+              {editingKid.id ? 'Edit Child Profile' : 'Add Child'}
+            </h3>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-[11px] sm:text-xs font-black text-slate-700 uppercase mb-1">
+                  Child's Name:
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. Leo"
+                  value={editingKid.name || ''}
+                  onChange={(e) => setEditingKid({ ...editingKid, name: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-black text-xs sm:text-sm text-slate-800 focus:outline-indigo-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] sm:text-xs font-black text-slate-700 uppercase mb-1">
+                  Avatar Character:
+                </label>
+                <EmojiPicker
+                  value={editingKid.avatar || '🦁'}
+                  onChange={(emoji) => setEditingKid({ ...editingKid, avatar: emoji })}
+                  title="Choose Kid Character"
+                  categoryFilter="characters"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] sm:text-xs font-black text-slate-700 uppercase mb-1">
+                  Profile Color:
+                </label>
+                <div className="flex gap-2">
+                  {['#f59e0b', '#ec4899', '#3b82f6', '#10b981', '#8b5cf6', '#06b6d4'].map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => setEditingKid({ ...editingKid, color: c })}
+                      className={`w-8 h-8 rounded-full border-2 cursor-pointer ${
+                        editingKid.color === c ? 'scale-110 border-slate-900 ring-2 ring-yellow-400 shadow-xs' : 'border-white'
+                      }`}
+                      style={{ backgroundColor: c }}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-0.5">
+                  <label className="block text-[11px] sm:text-xs font-black text-slate-700 uppercase">
+                    Child 4-Digit Security PIN:
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setEditingKid({ ...editingKid, pin: '1234' })}
+                    className="text-[10px] sm:text-[11px] font-black text-indigo-600 hover:text-indigo-800 cursor-pointer underline"
+                  >
+                    Reset to 1234
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  maxLength={4}
+                  placeholder="1234"
+                  value={editingKid.pin ?? '1234'}
+                  onChange={(e) => {
+                    const val = e.target.value.replace(/\D/g, '').slice(0, 4);
+                    setEditingKid({ ...editingKid, pin: val });
+                  }}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-mono font-black text-sm text-slate-800 focus:outline-indigo-500 tracking-widest"
+                />
+                <p className="text-[10px] text-slate-400 font-bold mt-0.5">
+                  Used by {editingKid.name || 'this child'} to unlock missions and rewards.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex gap-2 sm:gap-3 mt-5">
+              <button
+                type="button"
+                onClick={() => setEditingKid(null)}
+                className="flex-1 py-2 sm:py-2.5 rounded-xl border border-slate-200 bg-white font-black text-xs text-slate-700 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSaveKid(editingKid)}
+                className="flex-1 py-2 sm:py-2.5 rounded-xl bg-indigo-900 hover:bg-indigo-800 text-white font-black text-xs shadow-xs active:scale-95 cursor-pointer"
+              >
+                Save Profile
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bonus Star Award Modal */}
+      {bonusStarModalKid && (
+        <div className="fixed inset-0 z-60 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-fade-in">
+          <div className="bg-yellow-50 rounded-2xl sm:rounded-3xl p-3.5 sm:p-6 max-w-sm w-full shadow-2xl border-2 sm:border-4 border-yellow-300 text-center">
+            <div className="text-3xl mb-1">⭐</div>
+            <h3 className="font-black text-base sm:text-xl text-slate-800 mb-0.5 italic">
+              Award Bonus Stars to {bonusStarModalKid.name}!
+            </h3>
+            <p className="text-[11px] sm:text-xs text-slate-500 font-bold mb-3">
+              Reward extra effort, good behavior, or helping without being asked.
+            </p>
+
+            <div className="flex justify-center gap-1.5 mb-3">
+              {[2, 5, 10, 15].map((amt) => (
+                <button
+                  key={amt}
+                  type="button"
+                  onClick={() => setBonusStarsAmount(amt)}
+                  className={`px-2.5 py-1 rounded-lg font-black text-xs sm:text-sm border cursor-pointer transition-all ${
+                    bonusStarsAmount === amt
+                      ? 'bg-yellow-400 text-slate-900 border-yellow-500 shadow-xs scale-105'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  +{amt} ⭐
+                </button>
+              ))}
+            </div>
+
+            <div className="text-left mb-4">
+              <label className="block text-[11px] sm:text-xs font-black text-slate-700 uppercase mb-0.5">
+                Reason / Compliment:
+              </label>
+              <input
+                type="text"
+                value={bonusStarReason}
+                onChange={(e) => setBonusStarReason(e.target.value)}
+                className="w-full px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-800 focus:outline-indigo-500"
+              />
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setBonusStarModalKid(null)}
+                className="flex-1 py-2 sm:py-2.5 rounded-xl border border-slate-200 bg-white font-black text-xs text-slate-700 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleAwardBonusStars}
+                className="flex-1 py-2 sm:py-2.5 rounded-xl bg-gradient-to-r from-yellow-400 to-orange-500 text-slate-900 font-black text-xs shadow-xs active:scale-95 cursor-pointer border border-yellow-300"
+              >
+                Award +{bonusStarsAmount} Stars!
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Family Goal Manager Modal */}
+      {isGoalModalOpen && (
+        <FamilyGoalModal
+          isOpen={isGoalModalOpen}
+          onClose={() => setIsGoalModalOpen(false)}
+          database={database}
+          onUpdateDatabase={onUpdateDatabase}
+          isParentMode={true}
+        />
+      )}
+
+      {/* Admin Edit Star Cost & Expense Rating Modal */}
+      {editingSnackReq && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-5 border-2 border-purple-500 shadow-2xl space-y-4 animate-in zoom-in-95">
+            <div className="flex items-center justify-between">
+              <h3 className="font-black text-base text-slate-900 flex items-center gap-2">
+                <Star className="w-5 h-5 text-amber-500 fill-amber-400" />
+                <span>Set Expense Rating & Stars</span>
+              </h3>
+              <button
+                onClick={() => setEditingSnackReq(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-600 font-semibold">
+              Set the expense rating tier and required stars for <strong>"{editingSnackReq.name}"</strong> requested by{' '}
+              <strong>{editingSnackReq.kidName}</strong>.
+            </p>
+
+            <div className="space-y-1">
+              <label className="text-xs font-black text-slate-700 uppercase tracking-wider">
+                Expense Rating / Tier:
+              </label>
+              <select
+                value={editingSnackImportance}
+                onChange={(e) => {
+                  const imp = e.target.value as GroceryImportance;
+                  setEditingSnackImportance(imp);
+                  setEditingStarValue(getStarCostForImportance(imp, database.settings));
+                }}
+                className="w-full px-3 py-2 rounded-xl border-2 border-purple-300 bg-white font-black text-xs text-slate-900 focus:border-purple-600 focus:outline-none cursor-pointer"
+              >
+                <option value="staple">🍏 Healthy Snack ({getStarCostForImportance('staple', database.settings)}⭐)</option>
+                <option value="common">📦 Everyday Snack ({getStarCostForImportance('common', database.settings)}⭐)</option>
+                <option value="treat">🍪 Sweet Treat ({getStarCostForImportance('treat', database.settings)}⭐)</option>
+                <option value="luxury">👑 Luxury / Gourmet ({getStarCostForImportance('luxury', database.settings)}⭐)</option>
+              </select>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-black text-slate-700 uppercase tracking-wider">
+                Stars Required:
+              </label>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingStarValue((v) => Math.max(0, v - 1))}
+                  className="w-10 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 font-black text-lg text-slate-700 cursor-pointer"
+                >
+                  -
+                </button>
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  value={editingStarValue}
+                  onChange={(e) => setEditingStarValue(Math.max(0, parseInt(e.target.value) || 0))}
+                  className="flex-1 text-center font-black text-xl py-2 rounded-xl border-2 border-purple-300 focus:border-purple-600 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setEditingStarValue((v) => v + 1)}
+                  className="w-10 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 font-black text-lg text-slate-700 cursor-pointer"
+                >
+                  +
+                </button>
+              </div>
+              <span className="text-[10px] text-slate-500 font-bold block">
+                {editingSnackReq.starsDeducted
+                  ? "Kid's balance is automatically adjusted for the difference!"
+                  : "Stars will be deducted upon approval."}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingSnackReq(null)}
+                className="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-black text-xs cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSaveEditedStarCost(editingSnackReq, editingStarValue, editingSnackImportance)}
+                className="flex-1 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-black text-xs shadow-md cursor-pointer"
+              >
+                Save Rating & Stars ⭐
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* KidCoin Vault Integration Modal */}
+      <KidCoinModal
+        isOpen={isKidCoinModalOpen}
+        onClose={() => setIsKidCoinModalOpen(false)}
+        database={database}
+        onUpdateDatabase={onUpdateDatabase}
+      />
+    </div>
+  );
+};

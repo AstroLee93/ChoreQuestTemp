@@ -1,0 +1,962 @@
+import { FamilyDatabase, KidProfile, ChoreCategory, ChoreItem, ChoreLog, RewardItem, RewardRedemption, AppSettings, CalendarEvent, DayWeather, FamilyGoal } from '../types';
+import { getInitialSeedEvents } from './calendar';
+import { DEFAULT_WEEKLY_MENU } from './menu';
+import { DEFAULT_WEEKLY_GROCERY_LIST } from './grocery';
+
+const STORAGE_KEY = 'chorequest_family_db_v1';
+
+export const getTodayDateString = (): string => {
+  const d = new Date();
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+export const formatDateDisplay = (dateStr: string): string => {
+  if (!dateStr) return '';
+  const [year, month, day] = dateStr.split('-').map(Number);
+  const d = new Date(year, month - 1, day);
+  return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+};
+
+export const DEFAULT_FAMILY_GOAL_PRESETS: Omit<FamilyGoal, 'weekStartDate'>[] = [
+  {
+    id: 'preset-pizza',
+    title: 'Friday Family Pizza & Movie Night',
+    reward: 'Giant Pepperoni Pizza + Pick Any Movie! 🍕🎬',
+    icon: '🍕',
+    targetChoreCount: 35,
+    isActive: true,
+  },
+  {
+    id: 'preset-sundae',
+    title: 'Mega Ice Cream Sundae Party',
+    reward: 'Build-your-own ice cream bar with unlimited toppings & sprinkles! 🍨✨',
+    icon: '🍨',
+    targetChoreCount: 30,
+    isActive: true,
+  },
+  {
+    id: 'preset-theme-park',
+    title: 'Adventure / Trampoline Park Day Pass',
+    reward: 'Weekend afternoon at the trampoline & ninja park! 🎡🚀',
+    icon: '🎡',
+    targetChoreCount: 45,
+    isActive: true,
+  },
+  {
+    id: 'preset-campout',
+    title: 'Backyard Campout & Firepit S\'mores',
+    reward: 'Tent sleepover, campfire ghost stories & toasted marshmallows! 🏕️🍫',
+    icon: '🏕️',
+    targetChoreCount: 25,
+    isActive: true,
+  },
+  {
+    id: 'preset-game-night',
+    title: 'Epic Board Game & Arcade Tournament',
+    reward: 'Family championship tournament with snack buffet & prize trophy! 🎲👑',
+    icon: '🎲',
+    targetChoreCount: 28,
+    isActive: true,
+  },
+  {
+    id: 'preset-pancake-bar',
+    title: 'Sunday Deluxe Pancake & Waffle Feast',
+    reward: 'Whipped cream, strawberries, blueberries & chocolate chips! 🥞🍓',
+    icon: '🥞',
+    targetChoreCount: 25,
+    isActive: true,
+  },
+  {
+    id: 'preset-bowling',
+    title: 'Cosmic Glow Bowling & Snack Bar Outing',
+    reward: 'Glow-in-the-dark bowling + giant loaded nachos & arcade tokens! 🎳🕹️',
+    icon: '🎳',
+    targetChoreCount: 32,
+    isActive: true,
+  },
+  {
+    id: 'preset-pool-day',
+    title: 'Water Park & Poolside Splash Extravaganza',
+    reward: 'Swimming pool day pass with giant floaties & fruit slushies! 🏊‍♂️🥤',
+    icon: '🏊',
+    targetChoreCount: 35,
+    isActive: true,
+  },
+  {
+    id: 'preset-cinema',
+    title: 'Big Screen Cinema & Jumbo Popcorn Outing',
+    reward: 'Movie theater tickets + giant butter popcorn & sweet treats! 🍿🎬',
+    icon: '🍿',
+    targetChoreCount: 40,
+    isActive: true,
+  },
+  {
+    id: 'preset-escape-room',
+    title: 'Laser Tag & Secret Agent Quest',
+    reward: 'Squad laser tag match + celebratory milkshake toast! 🎯🥤',
+    icon: '🎯',
+    targetChoreCount: 38,
+    isActive: true,
+  },
+];
+
+// Initial default seed database if first time opening app
+export const DEFAULT_SEED_DATA: FamilyDatabase = {
+  version: 1,
+  settings: {
+    parentPin: '1234',
+    isDefaultPin: true,
+    familyName: 'Our Family',
+    soundEnabled: true,
+    streakBonusStars: 5,
+    requireParentApprovalForRewards: false,
+    kioskTimeout: '5m',
+    kidCoinIntegrationEnabled: true,
+    kidCoinPointRatio: 0.10, // 10 stars = $1.00
+    kidCoinVaultUrl: 'http://localhost:3001',
+    kidCoinAutoWebhookEnabled: true,
+    kidCoinSplitSavePercent: 60,
+    kidCoinSplitSpendPercent: 30,
+    kidCoinSplitGivePercent: 10,
+  },
+  kids: [
+    {
+      id: 'kid-1',
+      name: 'Leo',
+      avatar: '🦁',
+      color: '#f59e0b', // amber
+      stars: 45,
+      lifetimeStars: 180,
+      streakDays: 4,
+      lastActiveDate: getTodayDateString(),
+      savingsGoalTitle: 'Nintendo Switch Game',
+      savingsGoalTarget: 50.00,
+      savingsGoalCurrent: 34.50,
+      savingsGoalEmoji: '🎮',
+      savingsBucketSave: 34.50,
+      savingsBucketSpend: 14.20,
+      savingsBucketGive: 4.50,
+    },
+    {
+      id: 'kid-2',
+      name: 'Maya',
+      avatar: '🦄',
+      color: '#ec4899', // pink
+      stars: 62,
+      lifetimeStars: 220,
+      streakDays: 6,
+      lastActiveDate: getTodayDateString(),
+      savingsGoalTitle: 'Artist Studio Watercolor Kit',
+      savingsGoalTarget: 35.00,
+      savingsGoalCurrent: 26.00,
+      savingsGoalEmoji: '🎨',
+      savingsBucketSave: 26.00,
+      savingsBucketSpend: 9.50,
+      savingsBucketGive: 3.20,
+    },
+    {
+      id: 'kid-3',
+      name: 'Sam',
+      avatar: '🚀',
+      color: '#3b82f6', // blue
+      stars: 28,
+      lifetimeStars: 95,
+      streakDays: 2,
+      lastActiveDate: getTodayDateString(),
+      savingsGoalTitle: 'LEGO Planetary Rover',
+      savingsGoalTarget: 30.00,
+      savingsGoalCurrent: 18.50,
+      savingsGoalEmoji: '🚀',
+      savingsBucketSave: 18.50,
+      savingsBucketSpend: 6.00,
+      savingsBucketGive: 2.00,
+    }
+  ],
+  categories: [
+    {
+      id: 'cat-morning',
+      name: 'Morning Routine',
+      icon: 'Sun',
+      color: '#f59e0b', // amber
+      description: 'Start the day strong and ready!',
+      order: 1,
+      timeWindow: {
+        enabled: true,
+        startTime: '06:00',
+        endTime: '11:00',
+      },
+    },
+    {
+      id: 'cat-bedroom',
+      name: 'Bedroom & Belongings',
+      icon: 'Bed',
+      color: '#8b5cf6', // purple
+      description: 'Keep personal spaces tidy and clean.',
+      order: 2,
+      timeWindow: {
+        enabled: true,
+        startTime: '12:00',
+        endTime: '19:00',
+      },
+    },
+    {
+      id: 'cat-school',
+      name: 'School & Learning',
+      icon: 'BookOpen',
+      color: '#3b82f6', // blue
+      description: 'Homework, reading, and backpack prep.',
+      order: 3,
+      timeWindow: {
+        enabled: true,
+        startTime: '12:00',
+        endTime: '19:00',
+      },
+    },
+    {
+      id: 'cat-household',
+      name: 'House & Kitchen',
+      icon: 'Home',
+      color: '#10b981', // emerald
+      description: 'Helping the whole family around the house.',
+      order: 4,
+      timeWindow: {
+        enabled: false,
+        startTime: '08:00',
+        endTime: '20:00',
+      },
+    },
+    {
+      id: 'cat-evening',
+      name: 'Evening & Bedtime',
+      icon: 'Moon',
+      color: '#6366f1', // indigo
+      description: 'Winding down and getting ready for tomorrow.',
+      order: 5,
+      timeWindow: {
+        enabled: true,
+        startTime: '18:00',
+        endTime: '21:30',
+      },
+    },
+    {
+      id: 'cat-pets',
+      name: 'Pet Care',
+      icon: 'HeartHandshake',
+      color: '#f43f5e', // rose
+      description: 'Loving and feeding our furry friends.',
+      order: 6,
+      timeWindow: {
+        enabled: false,
+        startTime: '07:00',
+        endTime: '20:00',
+      },
+    }
+  ],
+  chores: [
+    // Morning
+    {
+      id: 'chore-1',
+      categoryId: 'cat-morning',
+      title: 'Make your bed neatly',
+      description: 'Pull sheets tight and arrange pillows nicely.',
+      icon: '🛏️',
+      stars: 3,
+      assignedKidIds: ['all'],
+      frequency: 'daily',
+      timeOfDay: 'morning',
+      isActive: true,
+      order: 1,
+      subtasks: ['Pull fitted and top sheets flat', 'Fluff and arrange pillows', 'Straighten quilt/comforter'],
+      timerMinutes: 3,
+    },
+    {
+      id: 'chore-2',
+      categoryId: 'cat-morning',
+      title: 'Brush teeth & wash face',
+      description: '2 minutes brushing with clean rinse.',
+      icon: '🪥',
+      stars: 2,
+      assignedKidIds: ['all'],
+      frequency: 'daily',
+      timeOfDay: 'morning',
+      isActive: true,
+      order: 2,
+      subtasks: ['Brush top & bottom teeth (2 mins)', 'Spit and rinse toothbrush', 'Wash face & dry with clean towel'],
+      timerMinutes: 2,
+    },
+    {
+      id: 'chore-3',
+      categoryId: 'cat-morning',
+      title: 'Get dressed for the day',
+      description: 'Put pyjamas in laundry or basket.',
+      icon: '👕',
+      stars: 2,
+      assignedKidIds: ['all'],
+      frequency: 'daily',
+      timeOfDay: 'morning',
+      isActive: true,
+      order: 3,
+      subtasks: ['Put on daytime clothes & socks', 'Place pajamas into hamper'],
+      timerMinutes: 5,
+    },
+    // Bedroom
+    {
+      id: 'chore-4',
+      categoryId: 'cat-bedroom',
+      title: 'Pick up floor toys & books',
+      description: 'Ensure floor is totally clear before dinner.',
+      icon: '🧸',
+      stars: 4,
+      assignedKidIds: ['all'],
+      frequency: 'daily',
+      timeOfDay: 'afternoon',
+      isActive: true,
+      order: 1,
+      subtasks: ['Put building blocks & toys in bins', 'Stack books on shelf', 'No items left on the carpet'],
+      timerMinutes: 10,
+    },
+    {
+      id: 'chore-5',
+      categoryId: 'cat-bedroom',
+      title: 'Put clean clothes away in closet',
+      description: 'Hang shirts and fold pants into drawers.',
+      icon: '🧺',
+      stars: 5,
+      assignedKidIds: ['kid-1', 'kid-2'],
+      frequency: 'weekdays',
+      timeOfDay: 'afternoon',
+      isActive: true,
+      order: 2,
+      subtasks: ['Fold t-shirts & pants neatly', 'Hang coats/hoodies', 'Put socks & underwear in organizer'],
+      timerMinutes: 10,
+    },
+    // School
+    {
+      id: 'chore-6',
+      categoryId: 'cat-school',
+      title: 'Complete daily reading (20 mins)',
+      description: 'Read your favorite chapter book or comic.',
+      icon: '📖',
+      stars: 5,
+      assignedKidIds: ['all'],
+      frequency: 'daily',
+      timeOfDay: 'afternoon',
+      isActive: true,
+      order: 1,
+      subtasks: ['Find quiet reading spot', 'Read for 20 focused minutes', 'Write bookmark page or reading log'],
+      timerMinutes: 20,
+    },
+    {
+      id: 'chore-7',
+      categoryId: 'cat-school',
+      title: 'Pack backpack for tomorrow',
+      description: 'Folders, signed notes, water bottle ready.',
+      icon: '🎒',
+      stars: 3,
+      assignedKidIds: ['all'],
+      frequency: 'weekdays',
+      timeOfDay: 'evening',
+      isActive: true,
+      order: 2,
+      subtasks: ['Check homework folder & library books', 'Pack clean water bottle & snacks', 'Zip bag and place by door'],
+      timerMinutes: 5,
+    },
+    // House & Kitchen
+    {
+      id: 'chore-8',
+      categoryId: 'cat-household',
+      title: 'Clear your dinner plate to sink',
+      description: 'Scrape food into trash and rinse plate.',
+      icon: '🍽️',
+      stars: 3,
+      assignedKidIds: ['all'],
+      frequency: 'daily',
+      timeOfDay: 'evening',
+      isActive: true,
+      order: 1,
+      subtasks: ['Scrape scraps into organic bin', 'Rinse plate and silverware with water', 'Wipe dining place with damp rag'],
+      timerMinutes: 3,
+    },
+    {
+      id: 'chore-9',
+      categoryId: 'cat-household',
+      title: 'Take out small trash or recycling',
+      description: 'Tie bag and place into main bin.',
+      icon: '🗑️',
+      stars: 6,
+      assignedKidIds: ['kid-1', 'kid-2'],
+      frequency: 'specific_days',
+      specificDays: [1, 3, 5], // Mon, Wed, Fri
+      timeOfDay: 'afternoon',
+      isActive: true,
+      order: 2,
+      subtasks: ['Tie bathroom & bedroom small trash bags', 'Take out to big outdoor bin', 'Put fresh liner bags in cans'],
+      timerMinutes: 5,
+    },
+    // Pet care
+    {
+      id: 'chore-10',
+      categoryId: 'cat-pets',
+      title: 'Feed pets & refresh water bowl',
+      description: '1 scoop of food and clean cold water.',
+      icon: '🐾',
+      stars: 4,
+      assignedKidIds: ['kid-1', 'kid-3'],
+      frequency: 'daily',
+      timeOfDay: 'morning',
+      isActive: true,
+      order: 1,
+      subtasks: ['Rinse water bowl & fill with fresh water', 'Scoop exact food portion into bowl'],
+      timerMinutes: 3,
+    },
+    // Evening
+    {
+      id: 'chore-11',
+      categoryId: 'cat-evening',
+      title: 'Evening teeth brushing & PJs',
+      description: 'Brush thoroughly and put on bedtime clothes.',
+      icon: '🌙',
+      stars: 3,
+      assignedKidIds: ['all'],
+      frequency: 'daily',
+      timeOfDay: 'evening',
+      isActive: true,
+      order: 1,
+      subtasks: ['Brush teeth with timer (2 mins)', 'Floss teeth gently', 'Slip into bedtime pajamas'],
+      timerMinutes: 4,
+    },
+    // Bounty Extra Credit Chores
+    {
+      id: 'chore-bounty-1',
+      categoryId: 'cat-household',
+      title: '🌟 Bonus Bounty: Wash Car Windows & Vacuum Mats',
+      description: 'First come first served extra-credit mission! Wash interior windshield and shake out floor mats.',
+      icon: '🚗',
+      stars: 15,
+      bountyBonusStars: 5,
+      assignedKidIds: ['all'],
+      frequency: 'as_needed',
+      timeOfDay: 'anytime',
+      isActive: true,
+      isBounty: true,
+      order: 99,
+      subtasks: ['Shake out dirt from front & back mats', 'Wipe dashboard with microfiber towel', 'Wipe car windows with glass cleaner'],
+      timerMinutes: 20,
+    },
+    {
+      id: 'chore-bounty-2',
+      categoryId: 'cat-bedroom',
+      title: '🌟 Bonus Bounty: Organize the Family Board Game Closet',
+      description: 'Sort all puzzle pieces and board games into neat, labeled stacks!',
+      icon: '🎲',
+      stars: 12,
+      bountyBonusStars: 4,
+      assignedKidIds: ['all'],
+      frequency: 'as_needed',
+      timeOfDay: 'anytime',
+      isActive: true,
+      isBounty: true,
+      order: 100,
+      subtasks: ['Match missing cards and dice to game boxes', 'Stack heavy boxes at the bottom', 'Recycle any ripped loose flyers'],
+      timerMinutes: 15,
+    }
+  ],
+  logs: [
+    // Pre-populate some completed and skipped chores today for instant preview
+    {
+      id: 'log-1',
+      choreId: 'chore-1',
+      kidId: 'kid-1',
+      date: getTodayDateString(),
+      status: 'completed',
+      completedAt: new Date(Date.now() - 3600000 * 4).toISOString(),
+      starsAwarded: 3,
+      verifiedByParent: true,
+    },
+    {
+      id: 'log-2',
+      choreId: 'chore-2',
+      kidId: 'kid-1',
+      date: getTodayDateString(),
+      status: 'completed',
+      completedAt: new Date(Date.now() - 3600000 * 3.5).toISOString(),
+      starsAwarded: 2,
+      verifiedByParent: true,
+    },
+    {
+      id: 'log-3',
+      choreId: 'chore-9',
+      kidId: 'kid-1',
+      date: getTodayDateString(),
+      status: 'skipped',
+      skippedReasonCategory: 'supplies',
+      skippedReason: 'We ran out of large recycling trash bags under the sink.',
+      starsAwarded: 0,
+    },
+    {
+      id: 'log-4',
+      choreId: 'chore-1',
+      kidId: 'kid-2',
+      date: getTodayDateString(),
+      status: 'completed',
+      completedAt: new Date(Date.now() - 3600000 * 2).toISOString(),
+      starsAwarded: 3,
+      verifiedByParent: false,
+    }
+  ],
+  rewards: [
+    {
+      id: 'rew-1',
+      title: '30 Mins Video Games / Screen Time',
+      description: 'Extra gaming or tablet time on weekend or evening.',
+      icon: '🎮',
+      starCost: 20,
+      category: 'screen_time',
+      maxPerWeek: 3,
+      isActive: true,
+    },
+    {
+      id: 'rew-2',
+      title: 'Ice Cream or Dessert of Choice',
+      description: 'Pick any special treat from freezer or bakery trip.',
+      icon: '🍦',
+      starCost: 35,
+      category: 'treat',
+      maxPerWeek: 2,
+      isActive: true,
+    },
+    {
+      id: 'rew-3',
+      title: 'Family Movie Night Pick',
+      description: 'You get to pick the Friday family movie & popcorn flavor!',
+      icon: '🍿',
+      starCost: 40,
+      category: 'activity',
+      maxPerWeek: 1,
+      isActive: true,
+    },
+    {
+      id: 'rew-4',
+      title: 'Stay Up 30 Mins Past Bedtime',
+      description: 'Enjoy extra reading or quiet play time before lights out.',
+      icon: '⏰',
+      starCost: 25,
+      category: 'privilege',
+      maxPerWeek: 2,
+      isActive: true,
+    },
+    {
+      id: 'rew-5',
+      title: '$5 Pocket Money / Allowance Bonus',
+      description: 'Cash bonus added to your piggy bank or savings goal.',
+      icon: '💵',
+      starCost: 50,
+      category: 'allowance',
+      maxPerWeek: 1,
+      isActive: true,
+    },
+    {
+      id: 'rew-6',
+      title: 'Special Outing to the Park / Playground',
+      description: 'Trip to your favorite adventure park with Mom or Lex.',
+      icon: '🎡',
+      starCost: 60,
+      category: 'activity',
+      maxPerWeek: 1,
+      isActive: true,
+    }
+  ],
+  redemptions: [
+    {
+      id: 'red-1',
+      rewardId: 'rew-1',
+      rewardTitle: '30 Mins Video Games / Screen Time',
+      rewardIcon: '🎮',
+      kidId: 'kid-2',
+      starCost: 20,
+      date: new Date(Date.now() - 86400000).toISOString(),
+      status: 'approved',
+      notes: 'Redeemed for Saturday afternoon Nintendo Switch session',
+    }
+  ],
+  events: getInitialSeedEvents(),
+  weatherForecasts: {},
+  familyGoal: {
+    title: 'Friday Family Pizza & Movie Night',
+    reward: 'Giant Pepperoni Pizza + Choose Any Movie! 🍕🎬',
+    icon: '🍕',
+    targetChoreCount: 35,
+    weekStartDate: getTodayDateString(),
+    isActive: true,
+  },
+  savedFamilyGoals: [
+    {
+      id: 'saved-pizza',
+      title: 'Friday Family Pizza & Movie Night',
+      reward: 'Giant Pepperoni Pizza + Choose Any Movie! 🍕🎬',
+      icon: '🍕',
+      targetChoreCount: 35,
+      weekStartDate: getTodayDateString(),
+      isActive: true,
+    },
+    {
+      id: 'saved-sundae',
+      title: 'Mega Ice Cream Sundae Party',
+      reward: 'Build-your-own ice cream bar with unlimited toppings & sprinkles! 🍨✨',
+      icon: '🍨',
+      targetChoreCount: 30,
+      weekStartDate: getTodayDateString(),
+      isActive: true,
+    },
+    {
+      id: 'saved-campout',
+      title: 'Backyard Campout & Firepit S\'mores',
+      reward: 'Tent sleepover, campfire ghost stories & toasted marshmallows! 🏕️🍫',
+      icon: '🏕️',
+      targetChoreCount: 25,
+      weekStartDate: getTodayDateString(),
+      isActive: true,
+    },
+  ],
+  weeklyMenu: DEFAULT_WEEKLY_MENU,
+  weeklyGroceryList: DEFAULT_WEEKLY_GROCERY_LIST,
+};
+
+// Storage operations
+export const loadDatabase = (): FamilyDatabase => {
+  if (typeof window === 'undefined') return DEFAULT_SEED_DATA;
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) {
+      saveDatabase(DEFAULT_SEED_DATA);
+      return DEFAULT_SEED_DATA;
+    }
+    const parsed = JSON.parse(raw) as FamilyDatabase;
+    // ensure version fields exist
+    if (!parsed.kids || !parsed.chores || !parsed.categories) {
+      saveDatabase(DEFAULT_SEED_DATA);
+      return DEFAULT_SEED_DATA;
+    }
+    if (!parsed.events || parsed.events.length === 0) {
+      parsed.events = getInitialSeedEvents();
+    }
+    if (!parsed.weatherForecasts) {
+      parsed.weatherForecasts = {};
+    }
+    if (!parsed.familyGoal) {
+      parsed.familyGoal = DEFAULT_SEED_DATA.familyGoal;
+    }
+    if (!parsed.savedFamilyGoals || parsed.savedFamilyGoals.length === 0) {
+      parsed.savedFamilyGoals = DEFAULT_SEED_DATA.savedFamilyGoals;
+    }
+    if (!parsed.weeklyMenu || !parsed.weeklyMenu.days) {
+      parsed.weeklyMenu = DEFAULT_WEEKLY_MENU;
+    }
+    if (!parsed.weeklyGroceryList || !parsed.weeklyGroceryList.items) {
+      parsed.weeklyGroceryList = DEFAULT_WEEKLY_GROCERY_LIST;
+    }
+    // Migrate categories without timeWindow if any
+    if (parsed.categories && parsed.categories.length > 0) {
+      parsed.categories = parsed.categories.map((cat) => {
+        if (!cat.timeWindow) {
+          const defaultCat = DEFAULT_SEED_DATA.categories.find((c) => c.id === cat.id);
+          return {
+            ...cat,
+            timeWindow: defaultCat?.timeWindow || {
+              enabled: false,
+              startTime: '08:00',
+              endTime: '20:00',
+            },
+          };
+        }
+        return cat;
+      });
+    }
+    return parsed;
+  } catch (err) {
+    console.error('Error loading database from localStorage:', err);
+    return DEFAULT_SEED_DATA;
+  }
+};
+
+export const saveDatabase = (db: FamilyDatabase): void => {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+  } catch (err) {
+    console.error('Error saving database to localStorage:', err);
+  }
+};
+
+// Kiosk Mode Persistence: Prevents browser reload/refresh from bypassing Kiosk Mode
+const KIOSK_MODE_STORAGE_KEY = 'family_chores_kiosk_mode_locked';
+
+export const getSavedKioskMode = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  try {
+    return localStorage.getItem(KIOSK_MODE_STORAGE_KEY) === 'true';
+  } catch (err) {
+    return false;
+  }
+};
+
+export const saveKioskMode = (enabled: boolean): void => {
+  if (typeof window === 'undefined') return;
+  try {
+    if (enabled) {
+      localStorage.setItem(KIOSK_MODE_STORAGE_KEY, 'true');
+    } else {
+      localStorage.removeItem(KIOSK_MODE_STORAGE_KEY);
+    }
+  } catch (err) {
+    console.error('Error saving kiosk mode state:', err);
+  }
+};
+
+// Convert kioskTimeout setting into milliseconds or null (if off)
+export const getKioskTimeoutMs = (setting?: string): number | null => {
+  if (setting === 'off') return null;
+  switch (setting) {
+    case '1m': return 60 * 1000;
+    case '2m': return 2 * 60 * 1000;
+    case '3m': return 3 * 60 * 1000;
+    case '5m': return 5 * 60 * 1000;
+    case '10m': return 10 * 60 * 1000;
+    case '15m': return 15 * 60 * 1000;
+    case '30m': return 30 * 60 * 1000;
+    default: return 5 * 60 * 1000; // 5 minutes default
+  }
+};
+
+export const exportDatabaseJSON = (db: FamilyDatabase): string => {
+  const exportData = {
+    ...db,
+    exportTimestamp: new Date().toISOString(),
+    system: 'ChoreQuest Raspberry Pi / Local Web Edition',
+  };
+  return JSON.stringify(exportData, null, 2);
+};
+
+export const importDatabaseJSON = (jsonString: string): FamilyDatabase => {
+  const parsed = JSON.parse(jsonString);
+  if (!parsed.kids || !parsed.categories || !parsed.chores || !parsed.settings) {
+    throw new Error('Invalid ChoreQuest backup file format.');
+  }
+  return {
+    version: parsed.version || 1,
+    settings: {
+      parentPin: parsed.settings?.parentPin || '1234',
+      familyName: parsed.settings?.familyName || 'Our Family',
+      soundEnabled: parsed.settings?.soundEnabled ?? true,
+      streakBonusStars: parsed.settings?.streakBonusStars ?? 5,
+      requireParentApprovalForRewards: parsed.settings?.requireParentApprovalForRewards ?? false,
+      tempUnit: parsed.settings?.tempUnit || 'F',
+      pauseRewardStore: parsed.settings?.pauseRewardStore ?? false,
+      pauseRewardStoreReason: parsed.settings?.pauseRewardStoreReason || '',
+      pauseSnackRequests: parsed.settings?.pauseSnackRequests ?? false,
+      pauseSnackRequestsReason: parsed.settings?.pauseSnackRequestsReason || '',
+      kioskTimeout: parsed.settings?.kioskTimeout || '5m',
+      snackStarTiers: parsed.settings?.snackStarTiers,
+      customSnackStarOverrides: parsed.settings?.customSnackStarOverrides,
+      calendarColorMode: parsed.settings?.calendarColorMode || 'kid',
+      allKidsColor: parsed.settings?.allKidsColor || '#10b981',
+      kidCoinIntegrationEnabled: parsed.settings?.kidCoinIntegrationEnabled ?? true,
+      kidCoinPointRatio: parsed.settings?.kidCoinPointRatio ?? 0.10,
+      kidCoinVaultUrl: parsed.settings?.kidCoinVaultUrl || 'http://localhost:3001',
+      kidCoinAutoWebhookEnabled: parsed.settings?.kidCoinAutoWebhookEnabled ?? true,
+      kidCoinSplitSavePercent: parsed.settings?.kidCoinSplitSavePercent ?? 60,
+      kidCoinSplitSpendPercent: parsed.settings?.kidCoinSplitSpendPercent ?? 30,
+      kidCoinSplitGivePercent: parsed.settings?.kidCoinSplitGivePercent ?? 10,
+    },
+    kids: (parsed.kids || []).map((k: any, index: number) => {
+      // Seed friendly default goals if not yet present
+      const defaultGoals = [
+        { title: 'Nintendo Switch Game', target: 50.00, current: 34.50, emoji: '🎮' },
+        { title: 'Artist Studio Watercolor Kit', target: 35.00, current: 26.00, emoji: '🎨' },
+        { title: 'LEGO Planetary Rover', target: 30.00, current: 18.50, emoji: '🚀' },
+      ];
+      const fallbackGoal = defaultGoals[index % defaultGoals.length];
+      return {
+        ...k,
+        savingsGoalTitle: k.savingsGoalTitle || fallbackGoal.title,
+        savingsGoalTarget: k.savingsGoalTarget ?? fallbackGoal.target,
+        savingsGoalCurrent: k.savingsGoalCurrent ?? fallbackGoal.current,
+        savingsGoalEmoji: k.savingsGoalEmoji || fallbackGoal.emoji,
+        savingsBucketSave: k.savingsBucketSave ?? (k.savingsGoalCurrent ?? fallbackGoal.current),
+        savingsBucketSpend: k.savingsBucketSpend ?? Number(((k.stars || 0) * 0.10 * 0.30).toFixed(2)),
+        savingsBucketGive: k.savingsBucketGive ?? Number(((k.stars || 0) * 0.10 * 0.10).toFixed(2)),
+      };
+    }),
+    categories: parsed.categories || [],
+    chores: parsed.chores || [],
+    logs: parsed.logs || [],
+    rewards: parsed.rewards || [],
+    redemptions: parsed.redemptions || [],
+    events: parsed.events || getInitialSeedEvents(),
+    weatherForecasts: parsed.weatherForecasts || {},
+    familyGoal: parsed.familyGoal || DEFAULT_SEED_DATA.familyGoal,
+    savedFamilyGoals: parsed.savedFamilyGoals || DEFAULT_SEED_DATA.savedFamilyGoals,
+    weeklyMenu: parsed.weeklyMenu || DEFAULT_WEEKLY_MENU,
+    weeklyGroceryList: parsed.weeklyGroceryList || DEFAULT_WEEKLY_GROCERY_LIST,
+    lastBackupDate: new Date().toISOString(),
+  };
+};
+
+// Check if a chore is scheduled for today
+export const isChoreScheduledForDate = (chore: ChoreItem, dateStr: string): boolean => {
+  if (!chore.isActive) return false;
+  const [year, month, day] = dateStr.split('-').map(Number);
+  const date = new Date(year, month - 1, day);
+  const dayOfWeek = date.getDay() as 0 | 1 | 2 | 3 | 4 | 5 | 6; // 0=Sun, 6=Sat
+
+  switch (chore.frequency) {
+    case 'daily':
+      return true;
+    case 'weekdays':
+      return dayOfWeek >= 1 && dayOfWeek <= 5;
+    case 'weekends':
+      return dayOfWeek === 0 || dayOfWeek === 6;
+    case 'specific_days':
+      return Array.isArray(chore.specificDays) && chore.specificDays.includes(dayOfWeek);
+    case 'as_needed':
+      return true;
+    default:
+      return true;
+  }
+};
+
+// Check if a chore is assigned to a specific kid
+export const isChoreAssignedToKid = (chore: ChoreItem, kidId: string): boolean => {
+  if (!chore.assignedKidIds || chore.assignedKidIds.length === 0) return true;
+  return chore.assignedKidIds.includes('all') || chore.assignedKidIds.includes(kidId);
+};
+
+// Calculate kid rank and next level threshold
+export const getKidLevelInfo = (lifetimeStars: number) => {
+  const levels = [
+    { level: 1, title: 'Chore Cadet', minStars: 0, maxStars: 50, icon: '🌱' },
+    { level: 2, title: 'Star Helper', minStars: 50, maxStars: 150, icon: '⭐' },
+    { level: 3, title: 'Chore Champion', minStars: 150, maxStars: 300, icon: '🏆' },
+    { level: 4, title: 'Super Hero', minStars: 300, maxStars: 500, icon: '🦸' },
+    { level: 5, title: 'Household Legend', minStars: 500, maxStars: 1000, icon: '👑' },
+  ];
+
+  for (let i = 0; i < levels.length; i++) {
+    const l = levels[i];
+    if (lifetimeStars < l.maxStars || i === levels.length - 1) {
+      const range = l.maxStars - l.minStars;
+      const progressInLevel = Math.max(0, lifetimeStars - l.minStars);
+      const progressPercent = Math.min(100, Math.round((progressInLevel / range) * 100));
+      return {
+        level: l.level,
+        title: l.title,
+        icon: l.icon,
+        currentStarsInLevel: progressInLevel,
+        starsNeededForNextLevel: l.maxStars - lifetimeStars,
+        progressPercent,
+        isMaxLevel: i === levels.length - 1 && lifetimeStars >= l.maxStars,
+      };
+    }
+  }
+
+  return {
+    level: 5,
+    title: 'Household Legend',
+    icon: '👑',
+    currentStarsInLevel: 500,
+    starsNeededForNextLevel: 0,
+    progressPercent: 100,
+    isMaxLevel: true,
+  };
+};
+
+// Calculate weekly family goal stats
+export const getFamilyWeeklyGoalProgress = (database: FamilyDatabase) => {
+  const goal = database.familyGoal || DEFAULT_SEED_DATA.familyGoal!;
+  const today = new Date();
+  
+  // Calculate completed chores in the last 7 days or since weekStartDate
+  const sevenDaysAgo = new Date();
+  sevenDaysAgo.setDate(today.getDate() - 6);
+  const sevenDaysAgoStr = sevenDaysAgo.toISOString().split('T')[0];
+
+  const startDateStr = goal.weekStartDate && goal.weekStartDate > sevenDaysAgoStr ? goal.weekStartDate : sevenDaysAgoStr;
+
+  const completedLogs = (database.logs || []).filter(
+    (l) => l.status === 'completed' && l.date >= startDateStr
+  );
+
+  const completedCount = completedLogs.length;
+  const target = Math.max(1, goal.targetChoreCount || 30);
+  const percent = Math.min(100, Math.round((completedCount / target) * 100));
+  const isReached = completedCount >= target;
+
+  return {
+    goal,
+    completedCount,
+    target,
+    percent,
+    isReached,
+    remaining: Math.max(0, target - completedCount),
+  };
+};
+
+// Helper to filter active bounty chores
+export const getBountyChores = (database: FamilyDatabase): ChoreItem[] => {
+  return (database.chores || []).filter((c) => c.isActive && c.isBounty);
+};
+
+/**
+ * Calculates the one and only MVP Kid.
+ * Rule: Highest star count.
+ * Tie-breaker: If there is a tie, the kid who reached the score first (earliest timestamp of their latest star-earning activity) is the ONLY MVP.
+ */
+export const getMvpKid = (kids: KidProfile[], logs: ChoreLog[] = []): KidProfile | null => {
+  if (!kids || kids.length === 0) return null;
+  const maxStars = Math.max(...kids.map((k) => k.stars));
+  if (maxStars <= 0) return null;
+
+  const topKids = kids.filter((k) => k.stars === maxStars);
+  if (topKids.length === 1) return topKids[0];
+
+  // Tie-breaker: find the latest star-earning log timestamp for each tied kid
+  // The kid with the EARLIEST timestamp earned the points FIRST!
+  const kidLatestTime = new Map<string, number>();
+
+  topKids.forEach((kid) => {
+    const kidLogs = (logs || []).filter(
+      (l) => l.kidId === kid.id && l.status === 'completed' && (l.starsAwarded || 0) > 0 && l.completedAt
+    );
+
+    if (kidLogs.length > 0) {
+      const sortedTimes = kidLogs
+        .map((l) => new Date(l.completedAt!).getTime())
+        .filter((t) => !isNaN(t))
+        .sort((a, b) => b - a); // latest first
+
+      kidLatestTime.set(kid.id, sortedTimes[0] || 0);
+    } else {
+      kidLatestTime.set(kid.id, 0);
+    }
+  });
+
+  const sorted = [...topKids].sort((a, b) => {
+    const timeA = kidLatestTime.get(a.id) ?? 0;
+    const timeB = kidLatestTime.get(b.id) ?? 0;
+
+    if (timeA > 0 && timeB > 0) {
+      if (timeA !== timeB) return timeA - timeB; // Earliest timestamp won first
+    } else if (timeA > 0) {
+      return -1;
+    } else if (timeB > 0) {
+      return 1;
+    }
+    return kids.indexOf(a) - kids.indexOf(b);
+  });
+
+  return sorted[0] || null;
+};
+

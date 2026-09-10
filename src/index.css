@@ -1,0 +1,171 @@
+@import "tailwindcss";
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-in {
+  animation: fadeIn 0.15s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes scaleUp {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-scale-up {
+  animation: scaleUp 0.15s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-4px); }
+  75% { transform: translateX(4px); }
+}
+
+.animate-shake {
+  animation: shake 0.25s ease-in-out;
+}
+
+@keyframes stampSlam {
+  0% {
+    opacity: 0;
+    transform: scale(2.8) rotate(-22deg);
+  }
+  60% {
+    opacity: 0.95;
+    transform: scale(0.92) rotate(-13deg);
+  }
+  80% {
+    transform: scale(1.05) rotate(-15deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(-14deg);
+  }
+}
+
+.animate-stamp-slam {
+  animation: stampSlam 0.38s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+}
+
+@keyframes boardShake {
+  0%, 100% { transform: translateY(0) scale(1); }
+  20% { transform: translateY(4px) scale(0.995); }
+  40% { transform: translateY(-3px) scale(1.002); }
+  60% { transform: translateY(2px); }
+  80% { transform: translateY(-1px); }
+}
+
+.animate-board-shake {
+  animation: boardShake 0.4s ease-out;
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+.scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Ensure inputs always have high-contrast text and explicit colors across all mobile browsers and themes */
+input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+textarea,
+select {
+  color: #d9dce3;
+}
+
+.dark input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+.dark textarea,
+.dark select {
+  color: #f8fafc;
+}
+
+/* Explicit class-level overrides when Tailwind dark/light text colors are specified */
+input[class*="text-slate-900"],
+textarea[class*="text-slate-900"],
+select[class*="text-slate-900"],
+input[class*="text-slate-800"],
+textarea[class*="text-slate-800"],
+select[class*="text-slate-800"] {
+  color: #0f172a;
+}
+
+.dark input[class*="dark:text-white"],
+.dark textarea[class*="dark:text-white"],
+.dark select[class*="dark:text-white"],
+input[class*="text-white"],
+textarea[class*="text-white"],
+select[class*="text-white"] {
+  color: #ffffff;
+}
+
+.dark input[class*="dark:text-slate-100"],
+.dark textarea[class*="dark:text-slate-100"],
+.dark select[class*="dark:text-slate-100"] {
+  color: #f1f5f9;
+}
+
+.dark input[class*="dark:text-slate-200"],
+.dark textarea[class*="dark:text-slate-200"],
+.dark select[class*="dark:text-slate-200"] {
+  color: #e2e8f0;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: #94a3b8;
+  opacity: 1;
+}
+
+.dark input::placeholder,
+.dark textarea::placeholder {
+  color: #64748b;
+  opacity: 1;
+}
+
+/* Printable Guide Styles */
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  #printable-guide,
+  #printable-guide * {
+    visibility: visible;
+  }
+  #printable-guide {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100% !important;
+    max-width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: white !important;
+    color: black !important;
+    border: none !important;
+    box-shadow: none !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-page-break {
+    page-break-before: always;
+  }
+}
+
+
