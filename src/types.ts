@@ -4,6 +4,71 @@ export type TimeOfDay = 'morning' | 'afternoon' | 'evening' | 'anytime';
 
 export type DayOfWeek = 0 | 1 | 2 | 3 | 4 | 5 | 6; // 0 = Sunday, 1 = Monday, etc.
 
+export interface SavingsMilestone {
+  percent: number; // 25, 50, 75, 100
+  label: string;   // e.g. "Troposphere Liftoff", "Low Orbit Satellites"
+  rewardXP: number;
+  reached: boolean;
+  reachedAt?: string;
+}
+
+export interface SavingsGoal {
+  id: string;
+  title: string;
+  category: string;
+  targetCost: number;
+  isVerified: boolean;
+  verifiedSource?: string;
+  currentSaved: number;
+  priority: 'primary' | 'secondary';
+  icon: string;
+  createdAt: string;
+  deadline?: string;
+  milestones: SavingsMilestone[];
+  retailer?: string;
+  sku?: string;
+  barcode?: string;
+  itemNumber?: string;
+  modelNumber?: string;
+  specs?: string[];
+  description?: string;
+  whyKidsLoveIt?: string;
+  productUrl?: string;
+  confidence?: 'verified' | 'high' | 'estimated';
+}
+
+export type KidCoinTransactionCategory =
+  | 'chore'
+  | 'allowance'
+  | 'gift'
+  | 'lemonade_stand'
+  | 'interest'
+  | 'snack'
+  | 'reward'
+  | 'deposit'
+  | 'other';
+
+export interface KidCoinTransaction {
+  id: string;
+  kidId: string;
+  type: 'deposit' | 'withdrawal' | 'interest';
+  amount: number;
+  category: KidCoinTransactionCategory;
+  description: string;
+  date: string;
+  timestamp?: number;
+  goalContribution?: string; // Goal ID if contributed directly
+  choreId?: string;
+}
+
+export interface CoachAdvice {
+  headline: string;
+  milestoneTip: string;
+  fastTrackIdeas: string[];
+  spendingTradeoff: string;
+  estimatedPace: string;
+}
+
 export interface KidProfile {
   id: string;
   name: string;
@@ -14,13 +79,12 @@ export interface KidProfile {
   streakDays: number;
   lastActiveDate?: string; // YYYY-MM-DD
   pin?: string; // optional kid pin
-  savingsGoalTitle?: string; // e.g. "Nintendo Switch" or "New Bicycle"
-  savingsGoalTarget?: number; // in dollars, e.g. 60.00
-  savingsGoalCurrent?: number; // in dollars, e.g. 42.50
-  savingsGoalEmoji?: string; // e.g. "🎮"
-  savingsBucketSave?: number; // running total in Save bucket ($)
-  savingsBucketSpend?: number; // running total in Spend bucket ($)
-  savingsBucketGive?: number; // running total in Give bucket ($)
+  kidCoinBalance?: number; // available cash in USD / Kid Coins
+  totalSaved?: number; // total in active goals in USD
+  weeklyAllowance?: number; // weekly allowance in USD
+  savingsStreakDays?: number;
+  goals?: SavingsGoal[];
+  transactions?: KidCoinTransaction[];
 }
 
 export interface CategoryTimeWindow {
@@ -199,33 +263,11 @@ export interface AppSettings {
   pauseRewardStoreReason?: string; // Custom message displayed to kids when Reward Store is paused
   pauseSnackRequests?: boolean; // When true, kids cannot submit grocery or snack requests
   pauseSnackRequestsReason?: string; // Custom message displayed to kids when snack requests are paused
-  kidCoinIntegrationEnabled?: boolean; // When true, enables KidCoin cash equivalent display & sync
-  kidCoinPointRatio?: number; // Dollars per star point, e.g. 0.10 means 10 stars = $1.00
-  kidCoinVaultUrl?: string; // URL for Kid-Coin Vault portal, e.g. "http://raspberrypi.local:3001"
-  kidCoinAutoWebhookEnabled?: boolean; // When true, dispatches instant webhook to KidCoin on chore completion
-  kidCoinSplitSavePercent?: number; // e.g. 60 (60% to savings goal)
-  kidCoinSplitSpendPercent?: number; // e.g. 30 (30% to pocket cash)
-  kidCoinSplitGivePercent?: number; // e.g. 10 (10% to charity jar)
-}
-
-export interface KidCoinWebhookEvent {
-  id: string;
-  timestamp: string;
-  eventType: 'chore.completed' | 'reward.redeemed' | 'goal.updated' | 'test.ping';
-  kidId: string;
-  kidName: string;
-  choreTitle: string;
-  stars: number;
-  dollarAmount: number;
-  split: {
-    save: number;
-    spend: number;
-    give: number;
-  };
-  goalTitle?: string;
-  status: 'dispatched' | 'success' | 'offline_queued' | 'simulated';
-  statusCode?: number;
-  responseMessage?: string;
+  kidCoinEnabled?: boolean; // When true, integrates Kid Coin savings, rocket tracking, and transactions
+  kidCoinRatio?: number; // Conversion ratio: dollars per star earned (default: 0.10 => 10 stars = $1.00)
+  bankInterestRateMonthlyPercent?: number; // Bank of Mom & Dad monthly matching interest (default: 5%)
+  autoDepositChoresToGoal?: boolean; // Automatically route chore earnings into primary savings goal rocket
+  lastInterestCalculatedMonth?: string; // YYYY-MM
 }
 
 export type DayOfWeekKey = 'monday' | 'tuesday' | 'wednesday' | 'thursday' | 'friday' | 'saturday' | 'sunday';

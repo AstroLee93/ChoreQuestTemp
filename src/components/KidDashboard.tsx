@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { Sparkles, Flame, Star, Gift, CheckCircle2, ChevronRight, Filter, Calendar, Award, Trophy, MapPin, Clock, RotateCw, Target, Timer, Home, Coins, PiggyBank, Wallet } from 'lucide-react';
+import { Sparkles, Flame, Star, Gift, CheckCircle2, ChevronRight, Filter, Calendar, Award, Trophy, MapPin, Clock, RotateCw, Target, Timer, Home } from 'lucide-react';
 import { KidProfile, ChoreItem, ChoreCategory, ChoreLog, AppSettings, RewardItem, CalendarEvent, FamilyDatabase } from '../types';
 import { ChoreCard } from './ChoreCard';
 import { SkipReasonModal } from './SkipReasonModal';
@@ -8,8 +8,7 @@ import { ChoreWheelModal } from './ChoreWheelModal';
 import { FamilyGoalBanner } from './FamilyGoalBanner';
 import { BadgeModal } from './BadgeModal';
 import { BountyBoardModal } from './BountyBoardModal';
-import { KidVaultGlanceModal } from './KidVaultGlanceModal';
-import { calculateGoalStats, estimateQuestsRemaining } from '../utils/kidcoin';
+import { GoalTracker } from './KidCoin/GoalTracker';
 import { getTodayDateString, formatDateDisplay, isChoreScheduledForDate, isChoreAssignedToKid, getKidLevelInfo, getBountyChores } from '../utils/storage';
 import { calculateKidBadges } from '../utils/badges';
 import { getSeasonalWeatherForDate, EVENT_CATEGORIES, WEATHER_CONDITIONS } from '../utils/calendar';
@@ -70,13 +69,6 @@ export const KidDashboard: React.FC<KidDashboardProps> = ({
   const [isBountyBoardOpen, setIsBountyBoardOpen] = useState<boolean>(false);
   const [selectedBadgeModalId, setSelectedBadgeModalId] = useState<string | null>(null);
   const [isBadgeModalOpen, setIsBadgeModalOpen] = useState<boolean>(false);
-  const [isVaultGlanceOpen, setIsVaultGlanceOpen] = useState<boolean>(false);
-
-  const ratio = settings.kidCoinPointRatio ?? 0.10;
-  const currentGoalAmount = kid.savingsGoalCurrent ?? Number(((kid.stars || 0) * ratio * 0.6).toFixed(2));
-  const targetGoalAmount = kid.savingsGoalTarget || 50;
-  const goalStats = calculateGoalStats(currentGoalAmount, targetGoalAmount);
-  const questsRemaining = estimateQuestsRemaining(goalStats.remaining, ratio, 4);
 
   // Dynamic badges progress calculation
   const kidBadges = useMemo(() => {
@@ -94,7 +86,7 @@ export const KidDashboard: React.FC<KidDashboardProps> = ({
   // Filter chores relevant to this kid for today
   const todaysChores = useMemo(() => {
     return chores
-      .filter((c) => c.isActive)
+      .filter((c) => c.isActive && !c.isBounty)
       .filter((c) => isChoreAssignedToKid(c, kid.id))
       .filter((c) => isChoreScheduledForDate(c, todayStr))
       .sort((a, b) => a.order - b.order);
@@ -170,18 +162,18 @@ export const KidDashboard: React.FC<KidDashboardProps> = ({
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <span className="text-xs font-black uppercase tracking-wider text-slate-400">
+                <span className="text-xs font-black uppercase tracking-wider text-slate-400 dark:text-slate-300">
                   {formatDateDisplay(todayStr)}
                 </span>
-                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600 dark:text-slate-200 bg-slate-100 dark:bg-slate-800/90 px-2 py-0.5 rounded-full border border-slate-200/60 dark:border-slate-700">
                   <span>{WEATHER_CONDITIONS[todayWeather.condition]?.icon || '☀️'}</span>
                   <span>{todayWeather.tempHigh}°{settings.tempUnit || 'F'}</span>
                 </span>
               </div>
-              <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
+              <h1 className={`text-2xl sm:text-3xl font-black tracking-tight ${theme.kidCardNameColor || 'text-slate-900 dark:text-white'}`}>
                 Hey, {kid.name}! 👋
               </h1>
-              <p className="text-xs sm:text-sm font-semibold text-slate-500 mt-0.5">
+              <p className={`text-xs sm:text-sm font-semibold mt-0.5 ${theme.kidCardSubtextColor || 'text-slate-500 dark:text-slate-300'}`}>
                 {isAllComplete
                   ? "You're a superstar! All missions done today! 🚀"
                   : `You have ${todaysChores.length - completedTasksCount} mission${todaysChores.length - completedTasksCount === 1 ? '' : 's'} waiting for you today.`}
@@ -311,68 +303,18 @@ export const KidDashboard: React.FC<KidDashboardProps> = ({
           </div>
         )}
 
-        {/* Kid-Coin Goal Thermometer & Vault Glance Card */}
-        {settings.kidCoinIntegrationEnabled && (
-          <div className="p-3.5 sm:p-5 rounded-3xl bg-gradient-to-r from-amber-50 via-yellow-50 to-amber-50/80 dark:from-slate-800 dark:via-slate-800 dark:to-slate-800/90 border-2 border-amber-300 dark:border-amber-500/50 shadow-sm flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 sm:gap-5">
-            <div className="flex-1">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="text-xl sm:text-2xl">{kid.savingsGoalEmoji || '🎮'}</span>
-                  <div>
-                    <div className="text-[10px] font-black uppercase tracking-wider text-amber-700 dark:text-amber-400">
-                      Savings Milestone • {kid.name}'s Vault
-                    </div>
-                    <h4 className="text-sm sm:text-base font-black text-slate-900 dark:text-white leading-tight">
-                      {kid.savingsGoalTitle || 'Nintendo Switch Game'}
-                    </h4>
-                  </div>
-                </div>
-
-                <div className="text-right shrink-0">
-                  <div className="text-xs sm:text-sm font-black text-amber-950 dark:text-amber-300">
-                    ${currentGoalAmount.toFixed(2)}{' '}
-                    <span className="text-[11px] text-slate-400 font-normal">/ ${targetGoalAmount.toFixed(2)}</span>
-                  </div>
-                  <div className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
-                    {goalStats.percentage}% Saved
-                  </div>
-                </div>
-              </div>
-
-              {/* Progress bar */}
-              <div className="mt-2.5 w-full h-3 rounded-full bg-amber-200/80 dark:bg-slate-700 overflow-hidden p-0.5 border border-amber-300 dark:border-slate-600">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-amber-500 via-yellow-400 to-emerald-500 transition-all duration-500"
-                  style={{ width: `${goalStats.percentage}%` }}
-                />
-              </div>
-
-              <div className="mt-1.5 flex items-center justify-between text-[11px] font-bold text-amber-900 dark:text-amber-300">
-                <span>
-                  {goalStats.isReached ? (
-                    <span className="text-emerald-600 font-black">🎉 Goal unlocked! Ready to buy!</span>
-                  ) : (
-                    <span>${goalStats.remaining.toFixed(2)} remaining (~{questsRemaining} quests away)</span>
-                  )}
-                </span>
-                <span className="text-slate-400 text-[10px]">
-                  Split: {settings.kidCoinSplitSavePercent ?? 60}% Save • {settings.kidCoinSplitSpendPercent ?? 30}% Spend • {settings.kidCoinSplitGivePercent ?? 10}% Give
-                </span>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                sound.playTap();
-                setIsVaultGlanceOpen(true);
-              }}
-              className="px-4 py-2.5 rounded-2xl bg-amber-500 hover:bg-amber-600 active:scale-95 text-amber-950 font-black text-xs shrink-0 flex items-center justify-center gap-1.5 cursor-pointer shadow-xs border border-amber-400 transition-all"
-            >
-              <Coins className="w-4 h-4" />
-              <span>Vault Glance 🪙</span>
-            </button>
-          </div>
+        {/* Kid-Coin Gamified Savings Mission & Cosmic Rocket Goal Track */}
+        {settings?.kidCoinEnabled !== false && database && (
+          <GoalTracker
+            kid={kid}
+            database={database}
+            onUpdateKid={(updatedKid) => {
+              if (onUpdateDatabase && database) {
+                const updatedKids = database.kids.map((k) => (k.id === updatedKid.id ? updatedKid : k));
+                onUpdateDatabase({ ...database, kids: updatedKids });
+              }
+            }}
+          />
         )}
 
         {/* Filters: Categories and Time of Day */}
@@ -380,6 +322,7 @@ export const KidDashboard: React.FC<KidDashboardProps> = ({
           {/* Category Pills */}
           <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
             <button
+              key="filter-cat-all"
               id="filter-cat-all"
               onClick={() => {
                 sound.playTap();
@@ -539,7 +482,7 @@ export const KidDashboard: React.FC<KidDashboardProps> = ({
 
                 return (
                   <ChoreCard
-                    key={bounty.id}
+                    key={`bounty-${bounty.id}`}
                     chore={bounty}
                     category={category}
                     log={log}
@@ -573,10 +516,10 @@ export const KidDashboard: React.FC<KidDashboardProps> = ({
       </div>
 
       {/* Right Column: Hero Aside Level Card & Pi Privacy Shield (col-span-4) */}
-      <aside className="lg:col-span-4 flex flex-col gap-6">
+      <aside className="lg:col-span-4 flex flex-col gap-4 sm:gap-6 self-start lg:sticky lg:top-4 sm:lg:top-6">
         {/* Indigo Level & Rank Hero Card */}
-        <div className="bg-indigo-900 rounded-[2.5rem] p-6 sm:p-8 text-white relative overflow-hidden flex-1 shadow-2xl flex flex-col justify-between">
-          <div className="relative z-10">
+        <div className="bg-indigo-900 rounded-[2.5rem] p-6 sm:p-8 text-white relative overflow-hidden shadow-2xl flex flex-col">
+          <div className="relative z-10 flex flex-col">
             {/* Top avatar & level */}
             <div className="flex items-center justify-between mb-4">
               <div>
@@ -605,11 +548,6 @@ export const KidDashboard: React.FC<KidDashboardProps> = ({
                 <div>
                   <div className="text-[10px] uppercase font-bold text-indigo-300">Star Bank</div>
                   <div className="text-lg font-black text-yellow-400 leading-tight">{kid.stars}</div>
-                  {settings.kidCoinIntegrationEnabled && (
-                    <div className="text-[10px] font-black text-emerald-300">
-                      ≈ ${(kid.stars * (settings.kidCoinPointRatio ?? 0.10)).toFixed(2)} Vault Cash
-                    </div>
-                  )}
                 </div>
               </div>
               <div className="bg-indigo-950/60 p-3 rounded-2xl border border-indigo-800 flex items-center gap-2.5">
@@ -779,16 +717,6 @@ export const KidDashboard: React.FC<KidDashboardProps> = ({
         kid={kid}
         badges={kidBadges}
         initialBadgeId={selectedBadgeModalId}
-      />
-
-      {/* Kid-Coin Vault Glance & Goal Modal */}
-      <KidVaultGlanceModal
-        isOpen={isVaultGlanceOpen}
-        onClose={() => setIsVaultGlanceOpen(false)}
-        kid={kid}
-        settings={settings}
-        database={database}
-        onUpdateDatabase={onUpdateDatabase}
       />
 
       {/* Western Bounty Board Pop-up Modal */}

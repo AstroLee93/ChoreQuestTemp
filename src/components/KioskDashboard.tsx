@@ -19,7 +19,6 @@ import { KidSnackRequestModal } from './KidSnackRequestModal';
 import { RewardStoreModal } from './RewardStoreModal';
 import { KidAvatarModal } from './KidAvatarModal';
 import { BountyBoardModal } from './BountyBoardModal';
-import { calculateKidCoinSplit, sendKidCoinWebhook } from '../utils/kidcoin';
 
 interface KioskDashboardProps {
   database: FamilyDatabase;
@@ -142,14 +141,6 @@ export const KioskDashboard: React.FC<KioskDashboardProps> = ({
       updatedLogs = [...(database.logs || []), newLog];
     }
 
-    const split = calculateKidCoinSplit(
-      starsEarned,
-      database.settings?.kidCoinPointRatio ?? 0.10,
-      database.settings?.kidCoinSplitSavePercent ?? 60,
-      database.settings?.kidCoinSplitSpendPercent ?? 30,
-      database.settings?.kidCoinSplitGivePercent ?? 10
-    );
-
     const updatedKids = database.kids.map((k) => {
       if (k.id === kid.id) {
         const isNewActiveDay = k.lastActiveDate !== todayStr;
@@ -160,37 +151,12 @@ export const KioskDashboard: React.FC<KioskDashboardProps> = ({
           lifetimeStars: k.lifetimeStars + starsEarned,
           streakDays: newStreak,
           lastActiveDate: todayStr,
-          savingsGoalCurrent: Number(((k.savingsGoalCurrent || 0) + split.saveDollars).toFixed(2)),
-          savingsBucketSave: Number(((k.savingsBucketSave || 0) + split.saveDollars).toFixed(2)),
-          savingsBucketSpend: Number(((k.savingsBucketSpend || 0) + split.spendDollars).toFixed(2)),
-          savingsBucketGive: Number(((k.savingsBucketGive || 0) + split.giveDollars).toFixed(2)),
         };
       }
       return k;
     });
 
     onUpdateDatabase({ ...database, kids: updatedKids, logs: updatedLogs });
-
-    // Automated Webhook Event to Kid-Coin
-    if (database.settings?.kidCoinIntegrationEnabled && database.settings?.kidCoinAutoWebhookEnabled) {
-      sendKidCoinWebhook(
-        {
-          eventType: 'chore.completed',
-          kidId: kid.id,
-          kidName: kid.name,
-          choreTitle: chore.title,
-          stars: starsEarned,
-          dollarAmount: split.totalDollars,
-          split: {
-            save: split.saveDollars,
-            spend: split.spendDollars,
-            give: split.giveDollars,
-          },
-          goalTitle: kid.savingsGoalTitle,
-        },
-        database.settings?.kidCoinVaultUrl
-      );
-    }
   }, [database, todayStr, onUpdateDatabase]);
 
   const handleRedeemReward = useCallback((reward: RewardItem, note?: string) => {
@@ -652,36 +618,6 @@ export const KioskDashboard: React.FC<KioskDashboardProps> = ({
                       style={{ width: `${percent}%` }}
                     />
                   </div>
-
-                  {/* Kid-Coin Goal Vault Thermometer on Kiosk Card */}
-                  {database.settings?.kidCoinIntegrationEnabled && (
-                    <div className="mt-2.5 px-2.5 py-1.5 rounded-2xl bg-black/25 border border-amber-400/30 flex items-center justify-between gap-2 text-xs">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="text-base">{kid.savingsGoalEmoji || '🎮'}</span>
-                        <div className="min-w-0">
-                          <div className="text-[9px] font-black uppercase tracking-wider text-amber-300 truncate">
-                            {kid.savingsGoalTitle || 'Savings Goal'}
-                          </div>
-                          <div className="text-[10px] font-bold text-white/90">
-                            ${(kid.savingsGoalCurrent ?? ((kid.stars || 0) * (database.settings.kidCoinPointRatio ?? 0.1) * 0.6)).toFixed(2)} / ${(kid.savingsGoalTarget || 50).toFixed(2)}
-                          </div>
-                        </div>
-                      </div>
-                      <div className="w-20 sm:w-24 shrink-0">
-                        <div className="text-[9px] font-extrabold text-amber-300 text-right mb-0.5">
-                          {Math.min(100, Math.round(((kid.savingsGoalCurrent ?? ((kid.stars || 0) * (database.settings.kidCoinPointRatio ?? 0.1) * 0.6)) / Math.max(1, kid.savingsGoalTarget || 50)) * 100))}%
-                        </div>
-                        <div className="w-full h-1.5 bg-black/40 rounded-full overflow-hidden">
-                          <div
-                            className="h-full bg-gradient-to-r from-amber-400 to-emerald-400 rounded-full"
-                            style={{
-                              width: `${Math.min(100, Math.round(((kid.savingsGoalCurrent ?? ((kid.stars || 0) * (database.settings.kidCoinPointRatio ?? 0.1) * 0.6)) / Math.max(1, kid.savingsGoalTarget || 50)) * 100))}%`
-                            }}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  )}
                 </div>
 
                 {/* Chores List */}

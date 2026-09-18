@@ -2,6 +2,7 @@ import { FamilyDatabase, KidProfile, ChoreCategory, ChoreItem, ChoreLog, RewardI
 import { getInitialSeedEvents } from './calendar';
 import { DEFAULT_WEEKLY_MENU } from './menu';
 import { DEFAULT_WEEKLY_GROCERY_LIST } from './grocery';
+import { createDefaultGoalsForKid, createDefaultTransactionsForKid } from './kidCoin';
 
 const STORAGE_KEY = 'chorequest_family_db_v1';
 
@@ -114,13 +115,10 @@ export const DEFAULT_SEED_DATA: FamilyDatabase = {
     streakBonusStars: 5,
     requireParentApprovalForRewards: false,
     kioskTimeout: '5m',
-    kidCoinIntegrationEnabled: true,
-    kidCoinPointRatio: 0.10, // 10 stars = $1.00
-    kidCoinVaultUrl: 'http://localhost:3001',
-    kidCoinAutoWebhookEnabled: true,
-    kidCoinSplitSavePercent: 60,
-    kidCoinSplitSpendPercent: 30,
-    kidCoinSplitGivePercent: 10,
+    kidCoinEnabled: true,
+    kidCoinRatio: 0.10,
+    bankInterestRateMonthlyPercent: 5,
+    autoDepositChoresToGoal: true,
   },
   kids: [
     {
@@ -132,13 +130,12 @@ export const DEFAULT_SEED_DATA: FamilyDatabase = {
       lifetimeStars: 180,
       streakDays: 4,
       lastActiveDate: getTodayDateString(),
-      savingsGoalTitle: 'Nintendo Switch Game',
-      savingsGoalTarget: 50.00,
-      savingsGoalCurrent: 34.50,
-      savingsGoalEmoji: '🎮',
-      savingsBucketSave: 34.50,
-      savingsBucketSpend: 14.20,
-      savingsBucketGive: 4.50,
+      kidCoinBalance: 12.50,
+      totalSaved: 100.50,
+      weeklyAllowance: 5.00,
+      savingsStreakDays: 4,
+      goals: createDefaultGoalsForKid('kid-1', 'Leo'),
+      transactions: createDefaultTransactionsForKid('kid-1'),
     },
     {
       id: 'kid-2',
@@ -149,13 +146,12 @@ export const DEFAULT_SEED_DATA: FamilyDatabase = {
       lifetimeStars: 220,
       streakDays: 6,
       lastActiveDate: getTodayDateString(),
-      savingsGoalTitle: 'Artist Studio Watercolor Kit',
-      savingsGoalTarget: 35.00,
-      savingsGoalCurrent: 26.00,
-      savingsGoalEmoji: '🎨',
-      savingsBucketSave: 26.00,
-      savingsBucketSpend: 9.50,
-      savingsBucketGive: 3.20,
+      kidCoinBalance: 18.00,
+      totalSaved: 147.50,
+      weeklyAllowance: 7.00,
+      savingsStreakDays: 6,
+      goals: createDefaultGoalsForKid('kid-2', 'Maya'),
+      transactions: createDefaultTransactionsForKid('kid-2'),
     },
     {
       id: 'kid-3',
@@ -166,13 +162,12 @@ export const DEFAULT_SEED_DATA: FamilyDatabase = {
       lifetimeStars: 95,
       streakDays: 2,
       lastActiveDate: getTodayDateString(),
-      savingsGoalTitle: 'LEGO Planetary Rover',
-      savingsGoalTarget: 30.00,
-      savingsGoalCurrent: 18.50,
-      savingsGoalEmoji: '🚀',
-      savingsBucketSave: 18.50,
-      savingsBucketSpend: 6.00,
-      savingsBucketGive: 2.00,
+      kidCoinBalance: 8.00,
+      totalSaved: 47.50,
+      weeklyAllowance: 4.00,
+      savingsStreakDays: 2,
+      goals: createDefaultGoalsForKid('kid-3', 'Sam'),
+      transactions: createDefaultTransactionsForKid('kid-3'),
     }
   ],
   categories: [
@@ -675,6 +670,33 @@ export const loadDatabase = (): FamilyDatabase => {
         return cat;
       });
     }
+
+    // Ensure Kid-Coin settings and kid goals are initialized
+    if (parsed.settings) {
+      parsed.settings.kidCoinEnabled = parsed.settings.kidCoinEnabled ?? true;
+      parsed.settings.kidCoinRatio = parsed.settings.kidCoinRatio ?? 0.10;
+      parsed.settings.bankInterestRateMonthlyPercent = parsed.settings.bankInterestRateMonthlyPercent ?? 5;
+      parsed.settings.autoDepositChoresToGoal = parsed.settings.autoDepositChoresToGoal ?? true;
+    }
+
+    if (parsed.kids && parsed.kids.length > 0) {
+      parsed.kids = parsed.kids.map((k) => {
+        if (!k.goals || k.goals.length === 0) {
+          const defaultGoals = createDefaultGoalsForKid(k.id, k.name);
+          return {
+            ...k,
+            kidCoinBalance: k.kidCoinBalance ?? 10.00,
+            totalSaved: defaultGoals.reduce((acc, g) => acc + g.currentSaved, 0),
+            weeklyAllowance: k.weeklyAllowance ?? 5.00,
+            savingsStreakDays: k.savingsStreakDays ?? k.streakDays ?? 1,
+            goals: defaultGoals,
+            transactions: k.transactions || createDefaultTransactionsForKid(k.id),
+          };
+        }
+        return k;
+      });
+    }
+
     return parsed;
   } catch (err) {
     console.error('Error loading database from localStorage:', err);
@@ -763,33 +785,8 @@ export const importDatabaseJSON = (jsonString: string): FamilyDatabase => {
       customSnackStarOverrides: parsed.settings?.customSnackStarOverrides,
       calendarColorMode: parsed.settings?.calendarColorMode || 'kid',
       allKidsColor: parsed.settings?.allKidsColor || '#10b981',
-      kidCoinIntegrationEnabled: parsed.settings?.kidCoinIntegrationEnabled ?? true,
-      kidCoinPointRatio: parsed.settings?.kidCoinPointRatio ?? 0.10,
-      kidCoinVaultUrl: parsed.settings?.kidCoinVaultUrl || 'http://localhost:3001',
-      kidCoinAutoWebhookEnabled: parsed.settings?.kidCoinAutoWebhookEnabled ?? true,
-      kidCoinSplitSavePercent: parsed.settings?.kidCoinSplitSavePercent ?? 60,
-      kidCoinSplitSpendPercent: parsed.settings?.kidCoinSplitSpendPercent ?? 30,
-      kidCoinSplitGivePercent: parsed.settings?.kidCoinSplitGivePercent ?? 10,
     },
-    kids: (parsed.kids || []).map((k: any, index: number) => {
-      // Seed friendly default goals if not yet present
-      const defaultGoals = [
-        { title: 'Nintendo Switch Game', target: 50.00, current: 34.50, emoji: '🎮' },
-        { title: 'Artist Studio Watercolor Kit', target: 35.00, current: 26.00, emoji: '🎨' },
-        { title: 'LEGO Planetary Rover', target: 30.00, current: 18.50, emoji: '🚀' },
-      ];
-      const fallbackGoal = defaultGoals[index % defaultGoals.length];
-      return {
-        ...k,
-        savingsGoalTitle: k.savingsGoalTitle || fallbackGoal.title,
-        savingsGoalTarget: k.savingsGoalTarget ?? fallbackGoal.target,
-        savingsGoalCurrent: k.savingsGoalCurrent ?? fallbackGoal.current,
-        savingsGoalEmoji: k.savingsGoalEmoji || fallbackGoal.emoji,
-        savingsBucketSave: k.savingsBucketSave ?? (k.savingsGoalCurrent ?? fallbackGoal.current),
-        savingsBucketSpend: k.savingsBucketSpend ?? Number(((k.stars || 0) * 0.10 * 0.30).toFixed(2)),
-        savingsBucketGive: k.savingsBucketGive ?? Number(((k.stars || 0) * 0.10 * 0.10).toFixed(2)),
-      };
-    }),
+    kids: parsed.kids || [],
     categories: parsed.categories || [],
     chores: parsed.chores || [],
     logs: parsed.logs || [],
